@@ -8,6 +8,7 @@ __pycache__/
 /runs/*
 !/runs/.gitkeep
 data/processed/*
+/logs/tests
 *.pt
 __pycache__/
 .venv/

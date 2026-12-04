@@ -1,7 +1,6 @@
-<?xml version='1.0' encoding='utf-8'?>
-<mxfile host="Electron">
+<mxfile host="Electron" pages="2">
   <diagram name="Page-1" id="KgsqdIeACexAkI2i5I07">
-    <mxGraphModel dx="1213" dy="1075" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="850" pageHeight="1100" math="0" shadow="0">
+    <mxGraphModel dx="245" dy="430" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="850" pageHeight="1100" math="0" shadow="0">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
@@ -878,13 +877,13 @@
           <mxGeometry height="30" width="370" x="15" y="175" as="geometry" />
         </mxCell>
         <mxCell id="xdchHP1y8wI_hJ4ol6M--5" parent="xdchHP1y8wI_hJ4ol6M--1" style="rounded=0;fillColor=#d5e8d4;strokeColor=#82b366;fontFamily=Consolas;fontSize=16;;fontSize=11;html=1;" value="th · the · Ra&lt;br&gt;Rai" vertex="1">
-          <mxGeometry height="40" width="80" x="25" y="220" as="geometry" />
+          <mxGeometry height="40" width="100" x="20" y="220" as="geometry" />
         </mxCell>
         <mxCell id="xdchHP1y8wI_hJ4ol6M--6" parent="xdchHP1y8wI_hJ4ol6M--1" style="rounded=0;fillColor=#d5e8d4;strokeColor=#82b366;fontFamily=Consolas;fontSize=16;;fontSize=11;html=1;" value="Rain · al · all&lt;br&gt;ga" vertex="1">
-          <mxGeometry height="40" width="80" x="125" y="220" as="geometry" />
+          <mxGeometry height="40" width="109" x="125" y="220" as="geometry" />
         </mxCell>
         <mxCell id="xdchHP1y8wI_hJ4ol6M--7" parent="xdchHP1y8wI_hJ4ol6M--1" style="rounded=0;fillColor=#d5e8d4;strokeColor=#82b366;fontFamily=Consolas;fontSize=16;;fontSize=11;html=1;" value="gar · gard&lt;br&gt;garde · garden" vertex="1">
-          <mxGeometry height="40" width="80" x="225" y="220" as="geometry" />
+          <mxGeometry height="40" width="137" x="248" y="220" as="geometry" />
         </mxCell>
         <mxCell id="xdchHP1y8wI_hJ4ol6M--8" parent="d-vDm4Hl2zteHtTmFzf0-522" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;rounded=0;" value="Kết quả học đầy đủ" vertex="1">
           <mxGeometry height="30" width="151" x="-23" y="584.0280373831775" as="geometry" />
