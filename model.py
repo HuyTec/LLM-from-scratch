@@ -10,6 +10,13 @@ def position_embedding_layer(context_length, embedding_dim):
     return torch.nn.Embedding(context_length, embedding_dim)
 
 
+def residual(X, F_X):
+    """Cộng đầu vào X với đầu ra nhánh F(X), yêu cầu cùng kích thước."""
+    if X.shape != F_X.shape:
+        raise ValueError("X và F(X) phải có cùng kích thước")
+    return X + F_X
+
+
 class Attention(torch.nn.Module):
     """Một head causal self-attention, với d_v = d_k."""
     def __init__(self, embedding_dim, d_k):
