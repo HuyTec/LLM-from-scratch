@@ -2,15 +2,15 @@
 import math
 import torch
 
-def embedding_layer(vocab_size, embedding_dim):
+def embedding_layer(vocab_size: int, embedding_dim: int) -> torch.nn.Embedding:
     return torch.nn.Embedding(vocab_size, embedding_dim)
 
 
-def position_embedding_layer(context_length, embedding_dim):
+def position_embedding_layer(context_length: int, embedding_dim: int) -> torch.nn.Embedding:
     return torch.nn.Embedding(context_length, embedding_dim)
 
 
-def residual(X, F_X):
+def residual(X: torch.Tensor, F_X: torch.Tensor) -> torch.Tensor:
     """Cộng đầu vào X với đầu ra nhánh F(X), yêu cầu cùng kích thước."""
     if X.shape != F_X.shape:
         raise ValueError("X và F(X) phải có cùng kích thước")
@@ -19,7 +19,7 @@ def residual(X, F_X):
 
 class Attention(torch.nn.Module):
     """Một head causal self-attention, với d_v = d_k."""
-    def __init__(self, embedding_dim, d_k):
+    def __init__(self, embedding_dim: int, d_k: int) -> None:
         super().__init__()
         if embedding_dim <= 0 or d_k <= 0:
             raise ValueError("embedding_dim và d_k phải lớn hơn 0")
@@ -34,7 +34,7 @@ class Attention(torch.nn.Module):
         torch.nn.init.normal_(self.W_k, mean=0.0, std=std)
         torch.nn.init.normal_(self.W_v, mean=0.0, std=std)
 
-    def mask(self, scores):
+    def mask(self, scores: torch.Tensor) -> torch.Tensor:
         """Che các vị trí Key nằm sau vị trí Query."""
         seq_len = scores.shape[-1]
         future_mask = torch.triu(
@@ -48,7 +48,7 @@ class Attention(torch.nn.Module):
         )
         return scores.masked_fill(future_mask, float("-inf"))
 
-    def forward(self, X, debug=False, return_weights=False):
+    def forward(self, X: torch.Tensor, debug: bool = False, return_weights: bool = False) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         """Tính causal attention và tùy chọn ghi log kích thước."""
         if X.ndim != 3:
             raise ValueError("X phải có shape (batch, tokens, embedding_dim)")
@@ -83,7 +83,7 @@ class Attention(torch.nn.Module):
         return context_vectors
 
 class MultiHeadAttention(torch.nn.Module):
-    def __init__(self, embedding_dim, num_heads, head_dim):
+    def __init__(self, embedding_dim: int, num_heads: int, head_dim: int) -> None:
         super().__init__()
 
         if min(embedding_dim, num_heads, head_dim) <= 0:
@@ -101,7 +101,7 @@ class MultiHeadAttention(torch.nn.Module):
             / math.sqrt(concat_dim)
         )
 
-    def forward(self, X, debug=False, return_weights=False):
+    def forward(self, X: torch.Tensor, debug: bool = False, return_weights: bool = False) -> torch.Tensor | tuple[torch.Tensor, list[torch.Tensor]]:
         head_outputs = []
         head_weights = []
 
@@ -125,3 +125,19 @@ class MultiHeadAttention(torch.nn.Module):
             return output, head_weights
 
         return output
+
+
+class LayerNorm(torch.nn.Module):
+    """Chuẩn hóa chiều đặc trưng cuối rồi co giãn và dịch bằng tham số học được."""
+
+    def __init__(self, embedding_dim: int, epsilon: float = 1e-5) -> None:
+        super().__init__()
+        self.epsilon = epsilon
+        self.gama = torch.nn.Parameter(torch.ones(embedding_dim))
+        self.beta = torch.nn.Parameter(torch.zeros(embedding_dim))
+
+    def forward(self, X: torch.Tensor) -> torch.Tensor:
+        mean = X.mean(dim=-1, keepdim=True)
+        var = X.var(dim=-1, keepdim=True, unbiased=False)
+        X_norm = (X-mean)/torch.sqrt(var+self.epsilon)
+        return self.gama * X_norm + self.beta

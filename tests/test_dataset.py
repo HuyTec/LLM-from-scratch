@@ -9,7 +9,7 @@ from dataset import Dataset
 
 
 class DatasetTests(unittest.TestCase):
-    def test_length_is_nonnegative(self):
+    def test_length_is_nonnegative(self) -> None:
         'Test case: ids=[], [0,1], [0,1,2], [0,1,2,3], range(8); context=3, stride=1/2/6; số mẫu không âm.'
         cases = [
             # ids, context_length, stride, số mẫu mong đợi
@@ -27,7 +27,7 @@ class DatasetTests(unittest.TestCase):
                 self.assertGreaterEqual(samples.__len__(), 0)
                 self.assertEqual(len(samples), expected)
 
-    def test_getitem_returns_complete_shifted_windows(self):
+    def test_getitem_returns_complete_shifted_windows(self) -> None:
         'Test case: ids=range(6), context=3, stride=1/2/4; X/Y đủ 3 token, Y lệch 1; index=-1 hoặc len và dataset rỗng gây IndexError.'
         cases = [
             (1, [([0, 1, 2], [1, 2, 3]),
@@ -57,7 +57,7 @@ class DatasetTests(unittest.TestCase):
         with self.assertRaises(IndexError):
             Dataset([], context_length=3)[0]
 
-    def test_create_dataloader_batches_all_samples(self):
+    def test_create_dataloader_batches_all_samples(self) -> None:
         'Test case: ids=range(8), context=3, stride=2, batch_size=2, shuffle=False/True; batch có 2 và 1 mẫu; loader rỗng trả [].'
         samples = Dataset(list(range(8)), context_length=3, stride=2)
         expected = [
