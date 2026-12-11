@@ -292,8 +292,7 @@ class GPT(torch.nn.Module):
     """Xếp các TransformerBlock; hiện nhận embedding và trả đặc trưng, chưa dự đoán token."""
 
     def __init__(
-        self,num_blocks: int,embedding_dim: int,num_attention_head: int, num_head_dim: int, expansion_coef: int,
-    ) -> None:
+        self,num_blocks: int,embedding_dim: int,num_attention_head: int, num_head_dim: int, expansion_coef: int, vocab_size: int) -> None:
         super().__init__()
         assert type(num_blocks) is int and num_blocks > 0, "num_blocks phải là số nguyên dương"
         self.blocks = torch.nn.ModuleList([
@@ -306,6 +305,9 @@ class GPT(torch.nn.Module):
             for _ in range(num_blocks)
         ])
 
+        self.final_norm = LayerNorm(embedding_dim)
+        self.lm_head = Linear(embedding_dim, vocab_size)
+
     def forward(self, X: torch.Tensor, debug: bool = False) -> torch.Tensor:
         """Truyền dữ liệu lần lượt qua từng block, giữ nguyên batch/token/feature."""
         for i, block in enumerate(self.blocks):
@@ -313,4 +315,6 @@ class GPT(torch.nn.Module):
             X = block(X)
             if debug:
                 print(f"Block {i + 1}: {input_shape} → {tuple(X.shape)}")
-        return X
+            X = self.final_norm(X)
+            logits = self.lm_head(X)
+            return logits
