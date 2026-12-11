@@ -1,6 +1,24 @@
 # LLM-from-scratch
 Dựng một LLM từ đầu bởi tnHuy
 
+## Kiến trúc tham chiếu
+
+Dự án lấy **GPT-2** làm kiến trúc tham chiếu: decoder-only, causal self-attention,
+**Pre-LN** và FFN `Linear → GELU → Linear`. Mỗi block tính
+`H = X + Attention(LN₁(X))`, rồi `Y = H + FFN(LN₂(H))`;
+có LayerNorm cuối sau chuỗi block, trước lớp chiếu ra vocabulary.
+Kích thước mô hình được thu nhỏ để học và thử nghiệm, không tái tạo nguyên bản GPT-2.
+
+Notebook và sơ đồ hiện có minh họa **Post-LN** để học từng thành phần;
+khi ghép mô hình hoàn chỉnh sẽ dùng **Pre-LN** như trên.
+
+Tài liệu gốc trong `docs/`:
+
+- [GPT-2 — Language Models are Unsupervised Multitask Learners](docs/gpt-2-2019.pdf),
+  mục 2.3; [code chính thức](https://github.com/openai/gpt-2/blob/master/src/model.py).
+- [Attention Is All You Need](docs/attention-is-all-you-need-2017.pdf),
+  mục 3.1 và 3.3: Transformer gốc dùng Post-LN và FFN với ReLU.
+
 ## Mốc đầu tiên
 
 Huấn luyện một GPT decoder-only dự đoán ký tự tiếp theo trên Tiny Shakespeare.

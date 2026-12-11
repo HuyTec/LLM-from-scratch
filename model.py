@@ -2,11 +2,14 @@
 import math
 import torch
 
+
 def embedding_layer(vocab_size: int, embedding_dim: int) -> torch.nn.Embedding:
     return torch.nn.Embedding(vocab_size, embedding_dim)
 
 
-def position_embedding_layer(context_length: int, embedding_dim: int) -> torch.nn.Embedding:
+def position_embedding_layer(
+    context_length: int, embedding_dim: int
+) -> torch.nn.Embedding:
     return torch.nn.Embedding(context_length, embedding_dim)
 
 
@@ -19,6 +22,7 @@ def residual(X: torch.Tensor, F_X: torch.Tensor) -> torch.Tensor:
 
 class Attention(torch.nn.Module):
     """Một head causal self-attention, với d_v = d_k."""
+
     def __init__(self, embedding_dim: int, d_k: int) -> None:
         super().__init__()
         if embedding_dim <= 0 or d_k <= 0:
@@ -48,7 +52,12 @@ class Attention(torch.nn.Module):
         )
         return scores.masked_fill(future_mask, float("-inf"))
 
-    def forward(self, X: torch.Tensor, debug: bool = False, return_weights: bool = False) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
+    def forward(
+        self,
+        X: torch.Tensor,
+        debug: bool = False,
+        return_weights: bool = False,
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         """Tính causal attention và tùy chọn ghi log kích thước."""
         if X.ndim != 3:
             raise ValueError("X phải có shape (batch, tokens, embedding_dim)")
@@ -82,8 +91,13 @@ class Attention(torch.nn.Module):
             return context_vectors, attention_weights
         return context_vectors
 
+
 class MultiHeadAttention(torch.nn.Module):
-    def __init__(self, embedding_dim: int, num_heads: int, head_dim: int) -> None:
+    """Nối các head attention rồi chiếu về số chiều embedding ban đầu."""
+
+    def __init__(
+        self, embedding_dim: int, num_heads: int, head_dim: int
+    ) -> None:
         super().__init__()
 
         if min(embedding_dim, num_heads, head_dim) <= 0:
@@ -101,7 +115,12 @@ class MultiHeadAttention(torch.nn.Module):
             / math.sqrt(concat_dim)
         )
 
-    def forward(self, X: torch.Tensor, debug: bool = False, return_weights: bool = False) -> torch.Tensor | tuple[torch.Tensor, list[torch.Tensor]]:
+    def forward(
+        self,
+        X: torch.Tensor,
+        debug: bool = False,
+        return_weights: bool = False,
+    ) -> torch.Tensor | tuple[torch.Tensor, list[torch.Tensor]]:
         head_outputs = []
         head_weights = []
 
@@ -139,5 +158,48 @@ class LayerNorm(torch.nn.Module):
     def forward(self, X: torch.Tensor) -> torch.Tensor:
         mean = X.mean(dim=-1, keepdim=True)
         var = X.var(dim=-1, keepdim=True, unbiased=False)
-        X_norm = (X-mean)/torch.sqrt(var+self.epsilon)
+        X_norm = (X - mean) / torch.sqrt(var + self.epsilon)
         return self.gama * X_norm + self.beta
+
+## FNN\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+
+class Linear(torch.nn.Module):
+    """Biến đổi affine cho cả bước expansion và projection của FFN."""
+
+    def __init__(self, input_feature_dim: int, out_features_dim: int) -> None:
+        super().__init__()
+        self.weight = torch.nn.Parameter(torch.randn(out_features_dim, input_feature_dim))
+        self.bias = torch.nn.Parameter(torch.zeros(out_features_dim))
+
+    def forward(self, X: torch.Tensor, debug: bool = False) -> torch.Tensor:
+        return X @ self.weight.T + self.bias
+
+
+class GELU(torch.nn.Module):
+    """Kích hoạt GELU theo công thức xấp xỉ tanh đã viết trong notebook."""
+
+    def __init__(self) -> None:
+        super().__init__()
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return 0.5 * x * (
+            1 + torch.tanh(
+                (2 / torch.pi) ** 0.5 * (x + 0.044715 * x**3)
+            )
+        )
+
+
+class FeedForward(torch.nn.Module):
+    """Mở rộng feature, áp dụng GELU rồi chiếu về embedding cho từng token."""
+
+    def __init__(self, embedding_dim: int, expansion_dim: int) -> None:
+        super().__init__()
+
+        self.ffn = torch.nn.Sequential(
+            Linear(embedding_dim, expansion_dim),
+            GELU(),
+            Linear(expansion_dim, embedding_dim)
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.ffn(x)
