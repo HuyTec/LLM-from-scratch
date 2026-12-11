@@ -2,16 +2,22 @@
 import math
 import torch
 
+#EMBEDDING\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
 
 def embedding_layer(vocab_size: int, embedding_dim: int) -> torch.nn.Embedding:
+    assert type(vocab_size) is int and vocab_size > 0, "vocab_size phải là số nguyên dương"
+    assert type(embedding_dim) is int and embedding_dim > 0, "embedding_dim phải là số nguyên dương"
     return torch.nn.Embedding(vocab_size, embedding_dim)
 
 
 def position_embedding_layer(
     context_length: int, embedding_dim: int
 ) -> torch.nn.Embedding:
+    assert type(context_length) is int and context_length > 0, "context_length phải là số nguyên dương"
+    assert type(embedding_dim) is int and embedding_dim > 0, "embedding_dim phải là số nguyên dương"
     return torch.nn.Embedding(context_length, embedding_dim)
 
+#ATTENTION\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
 
 def residual(X: torch.Tensor, F_X: torch.Tensor) -> torch.Tensor:
     """Cộng đầu vào X với đầu ra nhánh F(X), yêu cầu cùng kích thước."""
@@ -25,8 +31,8 @@ class Attention(torch.nn.Module):
 
     def __init__(self, embedding_dim: int, d_k: int) -> None:
         super().__init__()
-        if embedding_dim <= 0 or d_k <= 0:
-            raise ValueError("embedding_dim và d_k phải lớn hơn 0")
+        assert type(embedding_dim) is int and embedding_dim > 0, "embedding_dim phải là số nguyên dương"
+        assert type(d_k) is int and d_k > 0, "d_k phải là số nguyên dương"
         self.embedding_dim = embedding_dim
         self.d_k = d_k
         self.W_q = torch.nn.Parameter(torch.empty(embedding_dim, d_k))
@@ -100,8 +106,12 @@ class MultiHeadAttention(torch.nn.Module):
     ) -> None:
         super().__init__()
 
-        if min(embedding_dim, num_heads, head_dim) <= 0:
-            raise ValueError("Các kích thước phải lớn hơn 0")
+        for name, value in (
+            ("embedding_dim", embedding_dim),
+            ("num_heads", num_heads),
+            ("head_dim", head_dim),
+        ):
+            assert type(value) is int and value > 0, f"{name} phải là số nguyên dương"
 
         self.heads = torch.nn.ModuleList([
             Attention(embedding_dim, head_dim)
@@ -144,13 +154,18 @@ class MultiHeadAttention(torch.nn.Module):
             return output, head_weights
 
         return output
-
+    
+#LN\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
 
 class LayerNorm(torch.nn.Module):
     """Chuẩn hóa chiều đặc trưng cuối rồi co giãn và dịch bằng tham số học được."""
 
     def __init__(self, embedding_dim: int, epsilon: float = 1e-5) -> None:
         super().__init__()
+        assert type(embedding_dim) is int and embedding_dim > 0, "embedding_dim phải là số nguyên dương"
+        assert (
+            type(epsilon) in (int, float) and math.isfinite(epsilon) and epsilon > 0
+        ), "epsilon phải là số hữu hạn lớn hơn 0"
         self.epsilon = epsilon
         self.gama = torch.nn.Parameter(torch.ones(embedding_dim))
         self.beta = torch.nn.Parameter(torch.zeros(embedding_dim))
@@ -161,13 +176,15 @@ class LayerNorm(torch.nn.Module):
         X_norm = (X - mean) / torch.sqrt(var + self.epsilon)
         return self.gama * X_norm + self.beta
 
-## FNN\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+## FNN\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
 
 class Linear(torch.nn.Module):
     """Biến đổi affine cho cả bước expansion và projection của FFN."""
 
     def __init__(self, input_feature_dim: int, out_features_dim: int) -> None:
         super().__init__()
+        assert type(input_feature_dim) is int and input_feature_dim > 0, "input_feature_dim phải là số nguyên dương"
+        assert type(out_features_dim) is int and out_features_dim > 0, "out_features_dim phải là số nguyên dương"
         self.weight = torch.nn.Parameter(torch.randn(out_features_dim, input_feature_dim))
         self.bias = torch.nn.Parameter(torch.zeros(out_features_dim))
 
@@ -188,18 +205,112 @@ class GELU(torch.nn.Module):
             )
         )
 
-
 class FeedForward(torch.nn.Module):
     """Mở rộng feature, áp dụng GELU rồi chiếu về embedding cho từng token."""
 
-    def __init__(self, embedding_dim: int, expansion_dim: int) -> None:
+    def __init__(self, embedding_dim: int, expansion_dim: int, num_hidden_layers: int = 1) -> None:
         super().__init__()
+        for name, value in (
+            ("embedding_dim", embedding_dim),
+            ("expansion_dim", expansion_dim),
+            ("num_hidden_layers", num_hidden_layers),
+        ):
+            assert type(value) is int and value > 0, f"{name} phải là số nguyên dương"
+        
+        layers = []
 
-        self.ffn = torch.nn.Sequential(
-            Linear(embedding_dim, expansion_dim),
-            GELU(),
-            Linear(expansion_dim, embedding_dim)
-        )
+        for i in range(num_hidden_layers):
+            in_dim = embedding_dim if i == 0 else expansion_dim
+
+            layers.append(Linear(in_dim, expansion_dim))
+            layers.append(GELU())
+
+        # Projection về embedding_dim
+        layers.append(Linear(expansion_dim, embedding_dim))
+
+        self.ffn = torch.nn.Sequential(*layers)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.ffn(x)
+
+#\\\\\\\\\\\\\\\\\\\\\\\TRANSFORMER-BLOCK\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
+
+class TransformerBlock(torch.nn.Module):
+    """Một block Pre-LN: hai nhánh Attention/FFN với residual riêng."""
+
+    def __init__(self, embedding_dim: int, num_attention_head: int, num_head_dim: int, expansion_coef: int, num_hidden_layers: int = 1) -> None:
+        super().__init__()
+        for name, value in (
+            ("embedding_dim", embedding_dim),
+            ("num_attention_head", num_attention_head),
+            ("num_head_dim", num_head_dim),
+            ("expansion_coef", expansion_coef),
+            ("num_hidden_layers", num_hidden_layers),
+        ):
+            assert type(value) is int and value > 0, f"{name} phải là số nguyên dương"
+        self.norm1 = LayerNorm(embedding_dim=embedding_dim)
+        self.attention = MultiHeadAttention(embedding_dim=embedding_dim, num_heads=num_attention_head, head_dim=num_head_dim)
+        self.norm2 = LayerNorm(embedding_dim=embedding_dim)
+        self.fnn = FeedForward(embedding_dim=embedding_dim, expansion_dim=embedding_dim*expansion_coef, num_hidden_layers = num_hidden_layers) 
+
+    def forward(
+        self,
+        X: torch.Tensor,
+        debug: bool = False,
+        return_weights: bool = False,
+    ) -> torch.Tensor | tuple[torch.Tensor, list[torch.Tensor]]:
+        """Tính block và tùy chọn trả trọng số attention của từng head."""
+        assert X.ndim == 3, "X phải có shape [batch, tokens, embedding_dim]"
+        assert X.shape[-1] == self.norm1.gama.numel(), "Số feature của X không khớp embedding_dim"
+
+        ln1x = self.norm1(X)
+        attention_result = self.attention(
+            ln1x, debug=debug, return_weights=return_weights
+        )
+        if return_weights:
+            attention_output, weights = attention_result
+        else:
+            attention_output = attention_result
+        H = residual(X, attention_output)
+
+        ln2x = self.norm2(H)
+        fnn_output = self.fnn(ln2x)
+        Y = residual(H, fnn_output)
+        if debug:
+            print("LN1 shape:", ln1x.shape)
+            print("H shape:", H.shape)
+            print("LN2 shape:", ln2x.shape)
+            print("FFN output shape:", fnn_output.shape)
+            print("Block output shape:", Y.shape)
+        if return_weights:
+            return Y, weights
+        return Y
+
+##//////////////////////////////////////////GPT-2-BASIC/////////////////////////////////////
+
+class GPT(torch.nn.Module):
+    """Xếp các TransformerBlock; hiện nhận embedding và trả đặc trưng, chưa dự đoán token."""
+
+    def __init__(
+        self,num_blocks: int,embedding_dim: int,num_attention_head: int, num_head_dim: int, expansion_coef: int,
+    ) -> None:
+        super().__init__()
+        assert type(num_blocks) is int and num_blocks > 0, "num_blocks phải là số nguyên dương"
+        self.blocks = torch.nn.ModuleList([
+            TransformerBlock(
+                embedding_dim=embedding_dim,
+                num_attention_head=num_attention_head,
+                num_head_dim=num_head_dim,
+                expansion_coef=expansion_coef,
+            )
+            for _ in range(num_blocks)
+        ])
+
+    def forward(self, X: torch.Tensor, debug: bool = False) -> torch.Tensor:
+        """Truyền dữ liệu lần lượt qua từng block, giữ nguyên batch/token/feature."""
+        for i, block in enumerate(self.blocks):
+            input_shape = tuple(X.shape)
+            X = block(X)
+            if debug:
+                print(f"Block {i + 1}: {input_shape} → {tuple(X.shape)}")
+        return X

@@ -1,10 +1,12 @@
 """Đối chiếu sai số của Linear, GELU và LayerNorm với PyTorch."""
 
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 
 import torch
 
-from model import GELU, FeedForward, LayerNorm, Linear
+from model import GELU, GPT, FeedForward, LayerNorm, Linear, TransformerBlock
 
 
 class ModelTests(unittest.TestCase):
@@ -140,6 +142,169 @@ class ModelTests(unittest.TestCase):
             output[other_tokens], changed_output[other_tokens], atol=0, rtol=0
         )
         self.assertFalse(torch.allclose(output[0, 0], changed_output[0, 0]))
+
+    def test_transformer_block_steps_match_pytorch(self) -> None:
+        """Test case: block Pre-LN [2,10,16], 4 head; cùng trọng số với PyTorch; đối chiếu LN1, Attention, H, LN2, FFN, Y; atol=1e-5, rtol=1e-4."""
+        torch.manual_seed(42)
+        block = TransformerBlock(16, 4, 4, 4).double()
+        X = torch.randn(2, 10, 16, dtype=torch.float64)
+        attention = torch.nn.MultiheadAttention(16, 4, bias=False, batch_first=True).double()
+        ffn = torch.nn.Sequential(
+            torch.nn.Linear(16, 64),
+            torch.nn.GELU(approximate="tanh"),
+            torch.nn.Linear(64, 16),
+        ).double()
+        with torch.no_grad():
+            # Ghép các projection độc lập của từng head theo thứ tự Q, K, V.
+            attention.in_proj_weight.copy_(torch.cat([
+                torch.cat([getattr(head, name) for head in block.attention.heads], dim=1).T
+                for name in ("W_q", "W_k", "W_v")
+            ], dim=0))
+            attention.out_proj.weight.copy_(block.attention.W_o.T)
+            for index in (0, 2):
+                ffn[index].weight.copy_(block.fnn.ffn[index].weight)
+                ffn[index].bias.copy_(block.fnn.ffn[index].bias)
+            # Tham số khác khởi tạo mặc định để kiểm tra cả affine của hai LN.
+            for norm in (block.norm1, block.norm2):
+                norm.gama.copy_(torch.randn_like(norm.gama))
+                norm.beta.copy_(torch.randn_like(norm.beta))
+            ln1 = torch.nn.functional.layer_norm(
+                X, (16,), block.norm1.gama, block.norm1.beta, block.norm1.epsilon
+            )
+            mask = torch.triu(torch.ones(10, 10, dtype=torch.bool), diagonal=1)
+            a, _ = attention(ln1, ln1, ln1, attn_mask=mask)
+            H = X + a
+            ln2 = torch.nn.functional.layer_norm(
+                H, (16,), block.norm2.gama, block.norm2.beta, block.norm2.epsilon
+            )
+            f = ffn(ln2)
+            expected = {"LN1": ln1, "Attention": a, "H": H,
+                        "LN2": ln2, "FFN": f, "Y": H + f}
+
+            captured = {}
+            handles = []
+            for name, module in (("LN1", block.norm1), ("Attention", block.attention),
+                                 ("LN2", block.norm2), ("FFN", block.fnn)):
+                handles.append(module.register_forward_hook(
+                    lambda module, args, output, name=name: captured.update({name: output})
+                ))
+            try:
+                captured["Y"] = block(X)
+            finally:
+                for handle in handles:
+                    handle.remove()
+            captured["H"] = X + captured["Attention"]
+
+        for name, reference in expected.items():
+            with self.subTest(step=name):
+                self.assertEqual(captured[name].shape, X.shape)
+                self.assertTrue(torch.isfinite(captured[name]).all().item())
+                error = (captured[name] - reference).abs().max().item()
+                print(f"Sai số lớn nhất TransformerBlock {name}: {error:.8g}")
+                torch.testing.assert_close(captured[name], reference, atol=1e-5, rtol=1e-4)
+
+    def test_transformer_block_weights_and_backward(self) -> None:
+        """Test case: [2,10,16], FFN 2 lớp ẩn; return_weights trả Y và 4 ma trận [2,10,10], causal/tổng hàng=1; backward có gradient hữu hạn cho input và mọi tham số."""
+        torch.manual_seed(42)
+        block = TransformerBlock(16, 4, 4, 4, num_hidden_layers=2)
+        X = torch.randn(2, 10, 16, requires_grad=True)
+        Y, weights = block(X, return_weights=True)
+        with torch.no_grad():
+            torch.testing.assert_close(Y, block(X))
+        self.assertEqual(len(weights), 4)
+        for weight in weights:
+            self.assertEqual(weight.shape, (2, 10, 10))
+            self.assertEqual(torch.count_nonzero(torch.triu(weight, diagonal=1)).item(), 0)
+            torch.testing.assert_close(weight.sum(dim=-1), torch.ones(2, 10))
+        Y.square().mean().backward()
+        self.assertIsNotNone(X.grad)
+        self.assertTrue(torch.isfinite(X.grad).all().item())
+        for name, parameter in block.named_parameters():
+            with self.subTest(parameter=name):
+                self.assertIsNotNone(parameter.grad)
+                self.assertTrue(torch.isfinite(parameter.grad).all().item())
+
+    def test_transformer_block_residual_and_input_shape(self) -> None:
+        """Test case: hai nhánh trả 0 thì Y=X và gradient input=1; sửa token tương lai không đổi đầu ra quá khứ; sai rank/feature gây AssertionError."""
+        torch.manual_seed(42)
+        block = TransformerBlock(16, 4, 4, 4)
+        X = torch.randn(2, 10, 16)
+        future_X = X.clone()
+        future_X[:, 5:, :] = torch.randn_like(future_X[:, 5:, :]) * 3
+        with torch.no_grad():
+            torch.testing.assert_close(block(X)[:, :5], block(future_X)[:, :5])
+            block.attention.W_o.zero_()
+            block.fnn.ffn[-1].weight.zero_()
+            block.fnn.ffn[-1].bias.zero_()
+        X.requires_grad_()
+        Y = block(X)
+        torch.testing.assert_close(Y, X, atol=0, rtol=0)
+        Y.sum().backward()
+        torch.testing.assert_close(X.grad, torch.ones_like(X), atol=0, rtol=0)
+        for bad_X in (torch.randn(10, 16), torch.randn(2, 10, 8)):
+            with self.subTest(shape=tuple(bad_X.shape)):
+                with self.assertRaises(AssertionError):
+                    block(bad_X)
+
+    def test_gpt_stacks_blocks_in_order(self) -> None:
+        """Test case: 1/2/3 block, X=[2,10,16]; đầu ra khớp nn.Sequential, giữ nguyên shape và hữu hạn; mỗi block có tham số riêng."""
+        torch.manual_seed(42)
+        for num_blocks in (1, 2, 3):
+            with self.subTest(num_blocks=num_blocks):
+                gpt = GPT(num_blocks, 16, 4, 4, 4)
+                X = torch.randn(2, 10, 16)
+                with torch.no_grad():
+                    actual = gpt(X)
+                    expected = torch.nn.Sequential(*gpt.blocks)(X)
+                self.assertEqual(actual.shape, X.shape)
+                self.assertTrue(torch.isfinite(actual).all().item())
+                torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+                self.assertEqual(len(gpt.blocks), num_blocks)
+                parameter_ids = [id(p) for block in gpt.blocks for p in block.parameters()]
+                self.assertEqual(len(parameter_ids), len(set(parameter_ids)))
+
+    def test_gpt_registers_parameters_and_backward(self) -> None:
+        """Test case: 2 block; state_dict lưu/nạp khớp đầu ra; backward có gradient hữu hạn cho input và tham số ở cả hai block."""
+        torch.manual_seed(42)
+        gpt = GPT(2, 16, 4, 4, 4)
+        restored = GPT(2, 16, 4, 4, 4)
+        restored.load_state_dict(gpt.state_dict())
+        X = torch.randn(2, 10, 16, requires_grad=True)
+        output = gpt(X)
+        with torch.no_grad():
+            torch.testing.assert_close(output, restored(X), atol=0, rtol=0)
+        output.square().mean().backward()
+        self.assertIsNotNone(X.grad)
+        self.assertTrue(torch.isfinite(X.grad).all().item())
+        names = dict(gpt.named_parameters())
+        self.assertTrue(any(name.startswith("blocks.0.") for name in names))
+        self.assertTrue(any(name.startswith("blocks.1.") for name in names))
+        for name, parameter in names.items():
+            with self.subTest(parameter=name):
+                self.assertIsNotNone(parameter.grad)
+                self.assertTrue(torch.isfinite(parameter.grad).all().item())
+
+    def test_gpt_debug_and_invalid_block_count(self) -> None:
+        """Test case: debug mặc định im lặng; debug=True in đúng 1 dòng/block, không đổi kết quả; num_blocks=0/-1/True/1.5 bị từ chối."""
+        torch.manual_seed(42)
+        gpt = GPT(2, 16, 4, 4, 4)
+        X = torch.randn(2, 10, 16)
+        quiet, verbose = StringIO(), StringIO()
+        with torch.no_grad():
+            with redirect_stdout(quiet):
+                expected = gpt(X)
+            with redirect_stdout(verbose):
+                actual = gpt(X, debug=True)
+        self.assertEqual(quiet.getvalue(), "")
+        self.assertEqual(verbose.getvalue().splitlines(), [
+            "Block 1: (2, 10, 16) → (2, 10, 16)",
+            "Block 2: (2, 10, 16) → (2, 10, 16)",
+        ])
+        torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+        for count in (0, -1, True, 1.5):
+            with self.subTest(num_blocks=count):
+                with self.assertRaisesRegex(AssertionError, "num_blocks"):
+                    GPT(count, 16, 4, 4, 4)
 
 
 if __name__ == "__main__":
