@@ -238,7 +238,15 @@ class FeedForward(torch.nn.Module):
 class TransformerBlock(torch.nn.Module):
     """Một block Pre-LN: hai nhánh Attention/FFN với residual riêng."""
 
-    def __init__(self, embedding_dim: int, num_attention_head: int, num_head_dim: int, expansion_coef: int, num_hidden_layers: int = 1) -> None:
+    def __init__(
+        self,
+        embedding_dim: int,
+        num_attention_head: int,
+        num_head_dim: int,
+        expansion_coef: int,
+        num_hidden_layers: int = 1,
+        layer_norm_epsilon: float = 1e-5,
+    ) -> None:
         super().__init__()
         for name, value in (
             ("embedding_dim", embedding_dim),
@@ -248,9 +256,9 @@ class TransformerBlock(torch.nn.Module):
             ("num_hidden_layers", num_hidden_layers),
         ):
             assert type(value) is int and value > 0, f"{name} phải là số nguyên dương"
-        self.norm1 = LayerNorm(embedding_dim=embedding_dim)
+        self.norm1 = LayerNorm(embedding_dim=embedding_dim, epsilon=layer_norm_epsilon)
         self.attention = MultiHeadAttention(embedding_dim=embedding_dim, num_heads=num_attention_head, head_dim=num_head_dim)
-        self.norm2 = LayerNorm(embedding_dim=embedding_dim)
+        self.norm2 = LayerNorm(embedding_dim=embedding_dim, epsilon=layer_norm_epsilon)
         self.fnn = FeedForward(embedding_dim=embedding_dim, expansion_dim=embedding_dim*expansion_coef, num_hidden_layers = num_hidden_layers) 
 
     def forward(
@@ -289,10 +297,18 @@ class TransformerBlock(torch.nn.Module):
 ##//////////////////////////////////////////GPT-2-BASIC/////////////////////////////////////
 
 class GPT(torch.nn.Module):
-    """Xếp các TransformerBlock; hiện nhận embedding và trả đặc trưng, chưa dự đoán token."""
-
+    """Nhận embedding, chạy các block Pre-LN rồi trả logits [B, T, vocab_size]."""
     def __init__(
-        self,num_blocks: int,embedding_dim: int,num_attention_head: int, num_head_dim: int, expansion_coef: int, vocab_size: int) -> None:
+        self,
+        num_blocks: int,
+        embedding_dim: int,
+        num_attention_head: int,
+        num_head_dim: int,
+        expansion_coef: int,
+        vocab_size: int,
+        num_hidden_layers: int = 1,
+        layer_norm_epsilon: float = 1e-5,
+    ) -> None:
         super().__init__()
         assert type(num_blocks) is int and num_blocks > 0, "num_blocks phải là số nguyên dương"
         self.blocks = torch.nn.ModuleList([
@@ -301,20 +317,22 @@ class GPT(torch.nn.Module):
                 num_attention_head=num_attention_head,
                 num_head_dim=num_head_dim,
                 expansion_coef=expansion_coef,
+                num_hidden_layers=num_hidden_layers,
+                layer_norm_epsilon=layer_norm_epsilon,
             )
             for _ in range(num_blocks)
         ])
 
-        self.final_norm = LayerNorm(embedding_dim)
+        self.final_norm = LayerNorm(embedding_dim, epsilon=layer_norm_epsilon)
         self.lm_head = Linear(embedding_dim, vocab_size)
 
     def forward(self, X: torch.Tensor, debug: bool = False) -> torch.Tensor:
-        """Truyền dữ liệu lần lượt qua từng block, giữ nguyên batch/token/feature."""
+        """Giữ nguyên batch/token qua các block, chiếu feature ra vocabulary ở cuối."""
         for i, block in enumerate(self.blocks):
             input_shape = tuple(X.shape)
             X = block(X)
             if debug:
                 print(f"Block {i + 1}: {input_shape} → {tuple(X.shape)}")
-            X = self.final_norm(X)
-            logits = self.lm_head(X)
-            return logits
+        X = self.final_norm(X)
+        logits = self.lm_head(X)
+        return logits

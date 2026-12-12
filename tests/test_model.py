@@ -247,16 +247,16 @@ class ModelTests(unittest.TestCase):
                     block(bad_X)
 
     def test_gpt_stacks_blocks_in_order(self) -> None:
-        """Test case: 1/2/3 block, X=[2,10,16]; đầu ra khớp nn.Sequential, giữ nguyên shape và hữu hạn; mỗi block có tham số riêng."""
+        """Test case: 1/2/3 block, X=[2,10,16]; logits=[2,10,36] khớp nn.Sequential gồm block/LN cuối/lm_head; mỗi block có tham số riêng."""
         torch.manual_seed(42)
         for num_blocks in (1, 2, 3):
             with self.subTest(num_blocks=num_blocks):
-                gpt = GPT(num_blocks, 16, 4, 4, 4)
+                gpt = GPT(num_blocks, 16, 4, 4, 4, vocab_size=36)
                 X = torch.randn(2, 10, 16)
                 with torch.no_grad():
                     actual = gpt(X)
-                    expected = torch.nn.Sequential(*gpt.blocks)(X)
-                self.assertEqual(actual.shape, X.shape)
+                    expected = torch.nn.Sequential(*gpt.blocks, gpt.final_norm, gpt.lm_head)(X)
+                self.assertEqual(actual.shape, (2, 10, 36))
                 self.assertTrue(torch.isfinite(actual).all().item())
                 torch.testing.assert_close(actual, expected, atol=0, rtol=0)
                 self.assertEqual(len(gpt.blocks), num_blocks)
@@ -266,8 +266,8 @@ class ModelTests(unittest.TestCase):
     def test_gpt_registers_parameters_and_backward(self) -> None:
         """Test case: 2 block; state_dict lưu/nạp khớp đầu ra; backward có gradient hữu hạn cho input và tham số ở cả hai block."""
         torch.manual_seed(42)
-        gpt = GPT(2, 16, 4, 4, 4)
-        restored = GPT(2, 16, 4, 4, 4)
+        gpt = GPT(2, 16, 4, 4, 4, vocab_size=36)
+        restored = GPT(2, 16, 4, 4, 4, vocab_size=36)
         restored.load_state_dict(gpt.state_dict())
         X = torch.randn(2, 10, 16, requires_grad=True)
         output = gpt(X)
@@ -287,7 +287,7 @@ class ModelTests(unittest.TestCase):
     def test_gpt_debug_and_invalid_block_count(self) -> None:
         """Test case: debug mặc định im lặng; debug=True in đúng 1 dòng/block, không đổi kết quả; num_blocks=0/-1/True/1.5 bị từ chối."""
         torch.manual_seed(42)
-        gpt = GPT(2, 16, 4, 4, 4)
+        gpt = GPT(2, 16, 4, 4, 4, vocab_size=36)
         X = torch.randn(2, 10, 16)
         quiet, verbose = StringIO(), StringIO()
         with torch.no_grad():
@@ -304,7 +304,67 @@ class ModelTests(unittest.TestCase):
         for count in (0, -1, True, 1.5):
             with self.subTest(num_blocks=count):
                 with self.assertRaisesRegex(AssertionError, "num_blocks"):
-                    GPT(count, 16, 4, 4, 4)
+                    GPT(count, 16, 4, 4, 4, vocab_size=36)
+
+    def test_gpt_propagates_hidden_layers_and_norm_epsilon(self) -> None:
+        """Test case: GPT 2 block, FFN 3 lớp ẩn, epsilon=0.1; kiểm tra mọi FFN và cả 5 LayerNorm; forward/backward hữu hạn, logits=[2,10,36]."""
+        torch.manual_seed(42)
+        gpt = GPT(2, 16, 4, 4, 4, vocab_size=36,
+                  num_hidden_layers=3, layer_norm_epsilon=0.1)
+        norms = [module for module in gpt.modules() if isinstance(module, LayerNorm)]
+        self.assertEqual(len(norms), 5)
+        for norm in norms:
+            self.assertEqual(norm.epsilon, 0.1)
+            X = torch.full((2, 3, 16), 1.0) + torch.randn(2, 3, 16) * 0.01
+            torch.testing.assert_close(
+                norm(X), torch.nn.functional.layer_norm(
+                    X, (16,), norm.gama, norm.beta, eps=0.1
+                ), atol=1e-5, rtol=1e-4
+            )
+        for block in gpt.blocks:
+            self.assertEqual(len(block.fnn.ffn), 7)
+            self.assertEqual(sum(isinstance(m, Linear) for m in block.fnn.ffn), 4)
+            self.assertEqual(sum(isinstance(m, GELU) for m in block.fnn.ffn), 3)
+            self.assertIsInstance(block.fnn.ffn[-1], Linear)
+        X = torch.randn(2, 10, 16, requires_grad=True)
+        logits = gpt(X)
+        self.assertEqual(logits.shape, (2, 10, 36))
+        logits.square().mean().backward()
+        self.assertTrue(torch.isfinite(X.grad).all().item())
+        for parameter in gpt.parameters():
+            self.assertIsNotNone(parameter.grad)
+            self.assertTrue(torch.isfinite(parameter.grad).all().item())
+
+    def test_gpt_default_configuration_is_preserved(self) -> None:
+        """Test case: cấu hình mặc định khớp num_hidden_layers=1, epsilon=1e-5 với cùng trọng số; block độc lập nhận được epsilon tùy chọn."""
+        torch.manual_seed(42)
+        implicit = GPT(2, 16, 4, 4, 4, 36)
+        explicit = GPT(2, 16, 4, 4, 4, 36,
+                       num_hidden_layers=1, layer_norm_epsilon=1e-5)
+        explicit.load_state_dict(implicit.state_dict())
+        X = torch.randn(2, 10, 16)
+        with torch.no_grad():
+            torch.testing.assert_close(implicit(X), explicit(X), atol=0, rtol=0)
+        self.assertTrue(all(m.epsilon == 1e-5 for m in implicit.modules()
+                            if isinstance(m, LayerNorm)))
+        block = TransformerBlock(16, 4, 4, 4, num_hidden_layers=2,
+                                 layer_norm_epsilon=0.01)
+        self.assertEqual(block.norm1.epsilon, 0.01)
+        self.assertEqual(block.norm2.epsilon, 0.01)
+        self.assertEqual(len(block.fnn.ffn), 5)
+
+    def test_gpt_rejects_invalid_propagated_configuration(self) -> None:
+        """Test case: GPT/Block từ chối num_hidden_layers=0/-1/True/1.5 và epsilon=0/-1/NaN/infinity/True."""
+        for name, values in (
+            ("num_hidden_layers", (0, -1, True, 1.5)),
+            ("layer_norm_epsilon", (0, -1, float("nan"), float("inf"), True)),
+        ):
+            for value in values:
+                with self.subTest(parameter=name, value=value):
+                    with self.assertRaises(AssertionError):
+                        GPT(2, 16, 4, 4, 4, 36, **{name: value})
+                    with self.assertRaises(AssertionError):
+                        TransformerBlock(16, 4, 4, 4, **{name: value})
 
 
 if __name__ == "__main__":
