@@ -1,6 +1,7 @@
 """Các thành phần cơ bản cho decoder-only GPT."""
 import math
 import torch
+import torch.nn.functional as F
 
 #EMBEDDING\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
 
@@ -58,12 +59,7 @@ class Attention(torch.nn.Module):
         )
         return scores.masked_fill(future_mask, float("-inf"))
 
-    def forward(
-        self,
-        X: torch.Tensor,
-        debug: bool = False,
-        return_weights: bool = False,
-    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
+    def forward(self, X: torch.Tensor, debug: bool = False, return_weights: bool = False) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         """Tính causal attention và tùy chọn ghi log kích thước."""
         if X.ndim != 3:
             raise ValueError("X phải có shape (batch, tokens, embedding_dim)")
@@ -181,15 +177,25 @@ class LayerNorm(torch.nn.Module):
 class Linear(torch.nn.Module):
     """Biến đổi affine cho cả bước expansion và projection của FFN."""
 
-    def __init__(self, input_feature_dim: int, out_features_dim: int) -> None:
+    def __init__(self, input_feature_dim: int, out_features_dim: int, bias: bool = True) -> None:
         super().__init__()
         assert type(input_feature_dim) is int and input_feature_dim > 0, "input_feature_dim phải là số nguyên dương"
         assert type(out_features_dim) is int and out_features_dim > 0, "out_features_dim phải là số nguyên dương"
-        self.weight = torch.nn.Parameter(torch.randn(out_features_dim, input_feature_dim))
-        self.bias = torch.nn.Parameter(torch.zeros(out_features_dim))
+        if type(bias) is not bool:
+            raise ValueError("bias phải là bool")
+
+        std = 1.0 / math.sqrt(input_feature_dim)
+        #mỗi phần tử đầu ra là tổng của input_features tích, nên ta scale theo số chiều đầu vào
+
+        weight_init = torch.randn(out_features_dim, input_feature_dim) * std
+        self.weight = torch.nn.Parameter(weight_init)
+        if bias:
+            self.bias = torch.nn.Parameter(torch.zeros(out_features_dim))
+        else:
+            self.register_parameter("bias", None)
 
     def forward(self, X: torch.Tensor, debug: bool = False) -> torch.Tensor:
-        return X @ self.weight.T + self.bias
+        return F.linear(X, self.weight, self.bias)
 
 
 class GELU(torch.nn.Module):
@@ -208,7 +214,7 @@ class GELU(torch.nn.Module):
 class FeedForward(torch.nn.Module):
     """Mở rộng feature, áp dụng GELU rồi chiếu về embedding cho từng token."""
 
-    def __init__(self, embedding_dim: int, expansion_dim: int, num_hidden_layers: int = 1) -> None:
+    def __init__(self, embedding_dim: int, expansion_dim: int, num_hidden_layers: int = 1, bias: bool = True) -> None:
         super().__init__()
         for name, value in (
             ("embedding_dim", embedding_dim),
@@ -222,11 +228,11 @@ class FeedForward(torch.nn.Module):
         for i in range(num_hidden_layers):
             in_dim = embedding_dim if i == 0 else expansion_dim
 
-            layers.append(Linear(in_dim, expansion_dim))
+            layers.append(Linear(in_dim, expansion_dim, bias=bias))
             layers.append(GELU())
 
         # Projection về embedding_dim
-        layers.append(Linear(expansion_dim, embedding_dim))
+        layers.append(Linear(expansion_dim, embedding_dim, bias=bias))
 
         self.ffn = torch.nn.Sequential(*layers)
 
@@ -246,6 +252,7 @@ class TransformerBlock(torch.nn.Module):
         expansion_coef: int,
         num_hidden_layers: int = 1,
         layer_norm_epsilon: float = 1e-5,
+        bias: bool = True,
     ) -> None:
         super().__init__()
         for name, value in (
@@ -259,7 +266,7 @@ class TransformerBlock(torch.nn.Module):
         self.norm1 = LayerNorm(embedding_dim=embedding_dim, epsilon=layer_norm_epsilon)
         self.attention = MultiHeadAttention(embedding_dim=embedding_dim, num_heads=num_attention_head, head_dim=num_head_dim)
         self.norm2 = LayerNorm(embedding_dim=embedding_dim, epsilon=layer_norm_epsilon)
-        self.fnn = FeedForward(embedding_dim=embedding_dim, expansion_dim=embedding_dim*expansion_coef, num_hidden_layers = num_hidden_layers) 
+        self.fnn = FeedForward(embedding_dim=embedding_dim, expansion_dim=embedding_dim*expansion_coef, num_hidden_layers = num_hidden_layers, bias=bias)
 
     def forward(
         self,
@@ -308,6 +315,7 @@ class GPT(torch.nn.Module):
         vocab_size: int,
         num_hidden_layers: int = 1,
         layer_norm_epsilon: float = 1e-5,
+        bias: bool = True,
     ) -> None:
         super().__init__()
         assert type(num_blocks) is int and num_blocks > 0, "num_blocks phải là số nguyên dương"
@@ -319,12 +327,13 @@ class GPT(torch.nn.Module):
                 expansion_coef=expansion_coef,
                 num_hidden_layers=num_hidden_layers,
                 layer_norm_epsilon=layer_norm_epsilon,
+                bias=bias,
             )
             for _ in range(num_blocks)
         ])
 
         self.final_norm = LayerNorm(embedding_dim, epsilon=layer_norm_epsilon)
-        self.lm_head = Linear(embedding_dim, vocab_size)
+        self.lm_head = Linear(embedding_dim, vocab_size, bias=bias)
 
     def forward(self, X: torch.Tensor, debug: bool = False) -> torch.Tensor:
         """Giữ nguyên batch/token qua các block, chiếu feature ra vocabulary ở cuối."""

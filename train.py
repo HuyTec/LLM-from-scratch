@@ -26,6 +26,7 @@ def initialize(
     weight_decay: float = 0.0,
     optimizer_betas: tuple[float, float] = (0.9, 0.999),
     optimizer_epsilon: float = 1e-8,
+    bias: bool = True,
 ) -> tuple[GPT, torch.nn.Embedding, torch.nn.Embedding, torch.optim.AdamW]:
     """Tạo mô hình mới; optimizer quản lý cả hai embedding và GPT."""
     torch.manual_seed(seed)
@@ -40,6 +41,7 @@ def initialize(
         vocab_size=vocab_size,
         num_hidden_layers=num_hidden_layers,
         layer_norm_epsilon=layer_norm_epsilon,
+        bias=bias,
     ).to(device)
     parameters = (
         list(token_embedding.parameters())
@@ -141,7 +143,7 @@ def train(
                         "position_embedding": position_embedding.state_dict(),
                         "gpt": gpt.state_dict(),
                         "optimizer": optimizer.state_dict(),
-                        "config": dict(model_config),
+                        "config": {**model_config, "bias": gpt.lm_head.bias is not None},
                     }, checkpoint_path)
                     print("Đã lưu checkpoint tốt nhất.", flush=True)
 

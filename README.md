@@ -9,6 +9,12 @@ Dự án lấy **GPT-2** làm kiến trúc tham chiếu: decoder-only, causal se
 có LayerNorm cuối sau chuỗi block, trước lớp chiếu ra vocabulary.
 Kích thước mô hình được thu nhỏ để học và thử nghiệm, không tái tạo nguyên bản GPT-2.
 
+Trong `notebook/train.ipynb`, đặt `bias = True` hoặc `False` để bật/tắt bias
+của các lớp `Linear` trong FFN và `lm_head`. `initialize(..., bias=False)` cũng
+hỗ trợ lựa chọn này. Mặc định là `True`; checkpoint lưu lựa chọn để dựng lại
+đúng mô hình. Tham số `beta` của LayerNorm vẫn được giữ, còn attention hiện
+không có bias.
+
 Notebook và sơ đồ hiện có minh họa **Post-LN** để học từng thành phần;
 khi ghép mô hình hoàn chỉnh sẽ dùng **Pre-LN** như trên.
 

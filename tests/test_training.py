@@ -11,6 +11,7 @@ import torch
 
 from dataset import Dataset
 from evaluate import evaluate
+from model import Linear
 from train import initialize, train
 
 
@@ -65,7 +66,7 @@ class TrainingTests(unittest.TestCase):
             self.assertEqual([item["step"] for item in history["validation_history"]], [2, 3])
             self.assertEqual(saved["step"], 2)
             self.assertEqual(saved["validation_loss"], 3.0)
-            self.assertEqual(saved["config"], self.config)
+            self.assertEqual(saved["config"], {**self.config, "bias": True})
             gpt, token, position, optimizer = initialize(**saved["config"])
             for module, key in ((gpt, "gpt"), (token, "token_embedding"), (position, "position_embedding")):
                 module.load_state_dict(saved[key], strict=True)
@@ -76,6 +77,35 @@ class TrainingTests(unittest.TestCase):
         self.assertTrue(all(state["step"].item() == 3 for state in self.optimizer.state.values()))
         for before, after in zip(initial, (self.token.weight, self.position.weight, self.gpt.lm_head.weight)):
             self.assertFalse(torch.equal(before, after))
+
+    def test_bias_toggle_survives_training_and_checkpoint(self) -> None:
+        """Test case: bias bật/tắt đi qua mọi Linear, backward và checkpoint nạp strict khớp logits."""
+        for bias in (True, False):
+            with self.subTest(bias=bias), tempfile.TemporaryDirectory() as directory:
+                config = {**self.config, "bias": bias}
+                gpt, token, position, optimizer = initialize(**config)
+                for layer in gpt.modules():
+                    if isinstance(layer, Linear):
+                        self.assertEqual(layer.bias is not None, bias)
+                        self.assertEqual("bias" in layer.state_dict(), bias)
+                path = Path(directory) / "best.pt"
+                with contextlib.redirect_stdout(io.StringIO()):
+                    train(gpt, token, position, optimizer, self.loader, self.loader,
+                          "cpu", 1, 1, 1, path, self.config)
+                self.assertTrue(all(p.grad is not None and torch.isfinite(p.grad).all()
+                                    for p in gpt.parameters()))
+                saved = torch.load(path, weights_only=True)
+                self.assertEqual(saved["config"]["bias"], bias)
+                restored, restored_token, restored_position, _ = initialize(**saved["config"])
+                for module, key in ((restored, "gpt"), (restored_token, "token_embedding"),
+                                    (restored_position, "position_embedding")):
+                    module.load_state_dict(saved[key], strict=True)
+                x, _ = next(iter(self.loader))
+                positions = torch.arange(x.shape[1])
+                with torch.no_grad():
+                    expected = gpt(token(x) + position(positions))
+                    actual = restored(restored_token(x) + restored_position(positions))
+                torch.testing.assert_close(actual, expected)
 
     def test_train_repeats_loader_and_evaluates_final_step_once(self) -> None:
         'Test case: loader 1 batch, max_steps=3, eval_every=3; chạy 3 epoch, đánh giá đúng 1 lần và loss checkpoint khớp đánh giá lại.'
