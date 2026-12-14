@@ -51,11 +51,21 @@ def bpe_train(text: str, vocab_size: int, unk_token: str = "<unk>") -> tuple[dic
         best_pair, count = pair_counts.most_common(1)[0]
         if count < 2:
             break
+
         merges.append(best_pair)
         merged_token = best_pair[0] + best_pair[1]
         if merged_token not in vocab:
             vocab[merged_token] = len(vocab)
         token_seqs = [_merge_pair(seq, best_pair) for seq in token_seqs]
+
+        total_tokens = sum(len(seq) for seq in token_seqs)
+        print(
+            f"\rVocab: {len(vocab)}/{vocab_size} | Merges: {len(merges)} | "
+            f"Tokens: {total_tokens} | Gộp: {best_pair[0]!r}+{best_pair[1]!r} ({count})   ",
+            end="",
+            flush=True,
+        )
+    print()  # Xuống dòng
     return vocab, merges
 
 
@@ -104,6 +114,8 @@ class Tokenizer:
                 text, self.target_vocab_size, self.unk_token
             )
             self.itos = {idx: token for token, idx in self.stoi.items()}
+            tokens = bpe_split(text, self.stoi, self.merges)
+            print(f"Tổng số token: {len(tokens)} | Số token duy nhất: {len(set(tokens))}")
             return
         if self.level == "byte":
             unique_tokens = [bytes([value]) for value in range(256)]

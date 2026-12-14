@@ -30,36 +30,61 @@ def residual(X: torch.Tensor, F_X: torch.Tensor) -> torch.Tensor:
 class Attention(torch.nn.Module):
     """Một head causal self-attention, với d_v = d_k."""
 
-    def __init__(self, embedding_dim: int, d_k: int) -> None:
+    # SỬA ĐỔI: Attention giữ đúng vai trò một head; MultiHeadAttention mới
+    # quản lý danh sách các head bên dưới.
+    def __init__(self, embedding_dim: int, d_k: int, max_seq_len: int = 1024) -> None:
         super().__init__()
         assert type(embedding_dim) is int and embedding_dim > 0, "embedding_dim phải là số nguyên dương"
         assert type(d_k) is int and d_k > 0, "d_k phải là số nguyên dương"
+        assert type(max_seq_len) is int and max_seq_len > 0, "max_seq_len phải là số nguyên dương"
+
         self.embedding_dim = embedding_dim
         self.d_k = d_k
+        self.max_seq_len = max_seq_len
+
         self.W_q = torch.nn.Parameter(torch.empty(embedding_dim, d_k))
         self.W_k = torch.nn.Parameter(torch.empty(embedding_dim, d_k))
         self.W_v = torch.nn.Parameter(torch.empty(embedding_dim, d_k))
-        # Giảm độ lớn khởi tạo so với randn có độ lệch chuẩn bằng 1.
-        std = 1 / math.sqrt(embedding_dim)
-        torch.nn.init.normal_(self.W_q, mean=0.0, std=std)
-        torch.nn.init.normal_(self.W_k, mean=0.0, std=std)
-        torch.nn.init.normal_(self.W_v, mean=0.0, std=std)
+
+        std = 1.0 / math.sqrt(embedding_dim)
+        for param in (self.W_q, self.W_k, self.W_v):
+            torch.nn.init.normal_(param, mean=0.0, std=std)
+
+        causal_mask = torch.triu(
+            torch.ones(max_seq_len, max_seq_len, dtype=torch.bool), diagonal=1,
+        )
+        self.register_buffer("causal_mask", causal_mask)
+
+    # def mask(self, scores: torch.Tensor) -> torch.Tensor: # mask thủ công
+    #     """Che các vị trí Key nằm sau vị trí Query."""
+    #     seq_len = scores.shape[-1]
+    #     future_mask = torch.triu(
+    #         torch.ones(
+    #             seq_len,
+    #             seq_len,
+    #             dtype=torch.bool,
+    #             device=scores.device,
+    #         ),
+    #         diagonal=1,
+    #     )
+    #     return scores.masked_fill(future_mask, float("-inf"))
 
     def mask(self, scores: torch.Tensor) -> torch.Tensor:
         """Che các vị trí Key nằm sau vị trí Query."""
         seq_len = scores.shape[-1]
-        future_mask = torch.triu(
-            torch.ones(
-                seq_len,
-                seq_len,
-                dtype=torch.bool,
-                device=scores.device,
-            ),
-            diagonal=1,
-        )
+        if seq_len > self.causal_mask.shape[0]:
+            raise ValueError(
+                f"seq_len ({seq_len}) vượt quá max_seq_len ({self.causal_mask.shape[0]})"
+            )
+        future_mask = self.causal_mask[:seq_len, :seq_len].to(device=scores.device)
         return scores.masked_fill(future_mask, float("-inf"))
 
-    def forward(self, X: torch.Tensor, debug: bool = False, return_weights: bool = False) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
+    def forward(
+        self,
+        X: torch.Tensor,
+        debug: bool = False,
+        return_weights: bool = False,
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         """Tính causal attention và tùy chọn ghi log kích thước."""
         if X.ndim != 3:
             raise ValueError("X phải có shape (batch, tokens, embedding_dim)")
@@ -69,26 +94,39 @@ class Attention(torch.nn.Module):
                 f"X cần {self.embedding_dim} chiều đặc trưng, "
                 f"nhưng nhận được {X.shape[-1]}"
             )
+        # CODE CŨ: Q/K/V từng phép nhân riêng vẫn được giữ lại trong logic này.
         Q = X @ self.W_q
         K = X @ self.W_k
         V = X @ self.W_v
+
         if debug:
             print("X shape:", X.shape)
             print("Q shape:", Q.shape)
             print("K shape:", K.shape)
             print("V shape:", V.shape)
-        scores = (Q @ K.transpose(-2, -1)) / math.sqrt(self.d_k)
-        if debug:
-            print("Scores shape:", scores.shape)
-        masked_scores = self.mask(scores)
-        if debug:
-            print("Masked scores shape:", masked_scores.shape)
-        attention_weights = torch.softmax(masked_scores, dim=-1)
-        if debug:
-            print("Attention weights shape:", attention_weights.shape)
-        context_vectors = attention_weights @ V
+        # CODE CŨ: manual attention được giữ để kiểm tra attention weights.
+        # scores = (Q @ K.transpose(-2, -1)) / math.sqrt(self.d_k)
+        # if debug:
+        #     print("Scores shape:", scores.shape)
+        # masked_scores = self.mask(scores)
+        # if debug:
+        #     print("Masked scores shape:", masked_scores.shape)
+        # attention_weights = torch.softmax(masked_scores, dim=-1)
+        # if debug:
+        #     print("Attention weights shape:", attention_weights.shape)
+        # SỬA ĐỔI: training dùng kernel SDPA; chỉ dựng scores khi cần weights.
+        if return_weights:
+            scores = (Q @ K.transpose(-2, -1)) / math.sqrt(self.d_k)
+            masked_scores = self.mask(scores)
+            attention_weights = torch.softmax(masked_scores, dim=-1)
+            context_vectors = attention_weights @ V
+        else:
+            context_vectors = torch.nn.functional.scaled_dot_product_attention(
+                Q.unsqueeze(1), K.unsqueeze(1), V.unsqueeze(1), is_causal=True
+            ).squeeze(1)
         if debug:
             print("Context vectors shape:", context_vectors.shape)
+
         if return_weights:
             return context_vectors, attention_weights
         return context_vectors
@@ -98,7 +136,8 @@ class MultiHeadAttention(torch.nn.Module):
     """Nối các head attention rồi chiếu về số chiều embedding ban đầu."""
 
     def __init__(
-        self, embedding_dim: int, num_heads: int, head_dim: int
+        self, embedding_dim: int, num_heads: int, head_dim: int,
+        max_seq_len: int = 1024,
     ) -> None:
         super().__init__()
 
@@ -106,13 +145,18 @@ class MultiHeadAttention(torch.nn.Module):
             ("embedding_dim", embedding_dim),
             ("num_heads", num_heads),
             ("head_dim", head_dim),
+            ("max_seq_len", max_seq_len),
         ):
             assert type(value) is int and value > 0, f"{name} phải là số nguyên dương"
+        assert embedding_dim == num_heads * head_dim, "embedding_dim phải bằng num_heads * head_dim"
 
         self.heads = torch.nn.ModuleList([
-            Attention(embedding_dim, head_dim)
+            Attention(embedding_dim, head_dim, max_seq_len)
             for _ in range(num_heads)
         ])
+        self.num_heads = num_heads
+        self.head_dim = head_dim
+        self.max_seq_len = max_seq_len
 
         # Nối các head rồi chiếu về embedding_dim.
         concat_dim = num_heads * head_dim
@@ -134,10 +178,15 @@ class MultiHeadAttention(torch.nn.Module):
             if debug:
                 print(f"\nHead {i + 1}")
 
-            Z, A = head(X, debug=debug, return_weights=True)
+            # SỬA ĐỔI: chỉ lấy weights khi caller yêu cầu; nếu không, head
+            # dùng SDPA để tránh tạo ma trận attention trung gian.
+            if return_weights:
+                Z, A = head(X, debug=debug, return_weights=True)
+                head_weights.append(A)
+            else:
+                Z = head(X, debug=debug, return_weights=False)
 
             head_outputs.append(Z)
-            head_weights.append(A)
 
         combined = torch.cat(head_outputs, dim=-1)
         output = combined @ self.W_o
@@ -184,11 +233,10 @@ class Linear(torch.nn.Module):
         if type(bias) is not bool:
             raise ValueError("bias phải là bool")
 
-        std = 1.0 / math.sqrt(input_feature_dim)
-        #mỗi phần tử đầu ra là tổng của input_features tích, nên ta scale theo số chiều đầu vào
+        self.weight = torch.nn.Parameter(torch.empty(out_features_dim, input_feature_dim))
+        # SỬA ĐỔI: dùng API có dấu gạch dưới để khởi tạo in-place, không deprecated.
+        torch.nn.init.xavier_uniform_(self.weight)
 
-        weight_init = torch.randn(out_features_dim, input_feature_dim) * std
-        self.weight = torch.nn.Parameter(weight_init)
         if bias:
             self.bias = torch.nn.Parameter(torch.zeros(out_features_dim))
         else:
@@ -253,6 +301,7 @@ class TransformerBlock(torch.nn.Module):
         num_hidden_layers: int = 1,
         layer_norm_epsilon: float = 1e-5,
         bias: bool = True,
+        max_seq_len: int = 1024,
     ) -> None:
         super().__init__()
         for name, value in (
@@ -264,7 +313,13 @@ class TransformerBlock(torch.nn.Module):
         ):
             assert type(value) is int and value > 0, f"{name} phải là số nguyên dương"
         self.norm1 = LayerNorm(embedding_dim=embedding_dim, epsilon=layer_norm_epsilon)
-        self.attention = MultiHeadAttention(embedding_dim=embedding_dim, num_heads=num_attention_head, head_dim=num_head_dim)
+        # SỬA ĐỔI: truyền giới hạn context xuống attention để causal mask hợp lệ.
+        self.attention = MultiHeadAttention(
+            embedding_dim=embedding_dim,
+            num_heads=num_attention_head,
+            head_dim=num_head_dim,
+            max_seq_len=max_seq_len,
+        )
         self.norm2 = LayerNorm(embedding_dim=embedding_dim, epsilon=layer_norm_epsilon)
         self.fnn = FeedForward(embedding_dim=embedding_dim, expansion_dim=embedding_dim*expansion_coef, num_hidden_layers = num_hidden_layers, bias=bias)
 
@@ -316,6 +371,7 @@ class GPT(torch.nn.Module):
         num_hidden_layers: int = 1,
         layer_norm_epsilon: float = 1e-5,
         bias: bool = True,
+        max_seq_len: int = 1024,
     ) -> None:
         super().__init__()
         assert type(num_blocks) is int and num_blocks > 0, "num_blocks phải là số nguyên dương"
@@ -328,6 +384,7 @@ class GPT(torch.nn.Module):
                 num_hidden_layers=num_hidden_layers,
                 layer_norm_epsilon=layer_norm_epsilon,
                 bias=bias,
+                max_seq_len=max_seq_len,
             )
             for _ in range(num_blocks)
         ])

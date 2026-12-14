@@ -42,6 +42,7 @@ def initialize(
         num_hidden_layers=num_hidden_layers,
         layer_norm_epsilon=layer_norm_epsilon,
         bias=bias,
+        max_seq_len=context_length,
     ).to(device)
     parameters = (
         list(token_embedding.parameters())
