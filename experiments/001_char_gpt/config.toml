@@ -1,24 +1,43 @@
+# Experiment: char-gpt-01
+# Dữ liệu và tokenizer dùng chung được chuẩn bị riêng trong data/config/.
 seed = 42
 
-[data]
-raw_path = "data/raw/tiny_shakespeare.txt"
-processed_dir = "data/processed"
-train_fraction = 0.9
-
-[tokenizer]
-kind = "character"
-unknown_token = "<unk>"
+[dataset]
+context_length = 64
+train_stride = 1
+validation_stride = 64
+batch_size = 8
+shuffle_train = true
+shuffle_validation = false
 
 [model]
-d_model = 128
-context = 64
-n_layers = 2
-n_heads = 4
+embedding_dim = 256
+num_blocks = 4
+num_attention_heads = 8
+num_head_dim = 32
+expansion_coef = 4
+num_hidden_layers = 1
+layer_norm_epsilon = 1e-5
+bias = true
 
 [training]
-device = "cpu"
-batch_size = 8
+device = "cuda"
+optimizer = "AdamW"
 learning_rate = 0.0003
-max_steps = 500
+weight_decay = 0.0
+optimizer_betas = [0.9, 0.999]
+optimizer_epsilon = 1e-8
+max_steps = 2000
 eval_every = 50
+log_every = 10
+
+[generation]
+prompt = "ROMEO"
+max_new_tokens = 100
+temperature = 0.8
+debug = false
+
+[output]
 run_root = "runs"
+experiment_name = "char-gpt-01"
+checkpoint_name = "best.pt"

@@ -1,0 +1,8 @@
+[prepare]
+raw_path = "data/raw/input.txt"
+processed_dir = "data/processed/byte"
+train_fraction = 0.8
+tokenizer_level = "byte"
+unknown_token = "<unk>"
+vocab_size = 256
+log_every = 0

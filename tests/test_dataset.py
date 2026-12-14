@@ -1,6 +1,8 @@
 """Kiểm tra số mẫu, cửa sổ next-token và batch của class Dataset."""
 
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 
 import torch
 from torch.utils.data import DataLoader
@@ -88,6 +90,20 @@ class DatasetTests(unittest.TestCase):
             batch_size=2, shuffle=False
         )
         self.assertEqual(list(empty_loader), [])
+
+    def test_dataloader_debug_prints_summary_and_rejects_bad_batch_size(self) -> None:
+        samples = Dataset(list(range(8)), context_length=3)
+        output = StringIO()
+        with redirect_stdout(output):
+            loader = samples.create_dataloader(batch_size=2, debug=True)
+        self.assertIsInstance(loader, DataLoader)
+        self.assertIn("samples=5", output.getvalue())
+        self.assertIn("batches=3", output.getvalue())
+
+        for batch_size in (0, -1, True, 1.5):
+            with self.subTest(batch_size=batch_size):
+                with self.assertRaises(ValueError):
+                    samples.create_dataloader(batch_size=batch_size)
 
 
 if __name__ == "__main__":

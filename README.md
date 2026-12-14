@@ -61,5 +61,83 @@ flowchart TD
 4. Ghi validation loss và sinh mẫu từ checkpoint được chọn. Dùng kết quả để chọn
    một thay đổi cho lượt tiếp theo.
 
+Các config trong `experiments/` chỉ mô tả mô hình, dataset window, train,
+generation và thư mục output. Corpus và tokenizer được chuẩn bị một lần bằng
+các config trong `data/config/`, sau đó dùng chung cho các thí nghiệm để bảo
+đảm kết quả có thể so sánh được. Checkpoint được lưu theo mẫu
+`runs/<experiment_name>/<checkpoint_name>`.
+
 Cấu hình giả định nằm trong
 [`001_char_gpt/config.toml`](experiments/001_char_gpt/config.toml).
+
+## Chạy bằng terminal
+
+Kích hoạt môi trường ảo từ thư mục gốc dự án:
+
+```powershell
+cd E:\ExtendProject\LLM-from-scratch
+.\.venv\Scripts\Activate.ps1
+```
+
+### Kiểm tra code
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+### Chuẩn bị dữ liệu lần đầu
+
+Mỗi bộ token chỉ cần tạo một lần. Ví dụ bộ ký tự:
+
+```powershell
+.\.venv\Scripts\python.exe prepare.py `
+  --config data/config/char.toml
+```
+
+Artifact được ghi vào `data/processed/char/`:
+
+```text
+tokenizer.json
+tokens.json
+train.txt
+validation.txt
+```
+
+Sau khi các file này đã tồn tại, không cần chạy lại `prepare.py` cho mỗi thí
+nghiệm.
+
+### Chạy thí nghiệm char
+
+Runner mặc định load artifact từ `data/processed/char/`:
+
+```powershell
+.\.venv\Scripts\python.exe run_experiment.py `
+  --config experiments/001_char_gpt/config.toml
+```
+
+### Chạy thí nghiệm với bộ token khác
+
+Ví dụ chạy subword sau khi đã chuẩn bị bộ token tương ứng:
+
+```powershell
+.\.venv\Scripts\python.exe prepare.py `
+  --config data/config/subword.toml
+
+.\.venv\Scripts\python.exe run_experiment.py `
+  --config experiments/002_subword_gpt/config.toml `
+  --processed-dir data/processed/subword
+```
+
+### Kết quả
+
+Với `char-gpt-01`, kết quả nằm tại:
+
+```text
+runs/char-gpt-01/
+├── best.pt          # Checkpoint có validation loss tốt nhất
+├── history.json     # Train loss và validation loss theo step
+└── generated.txt    # Văn bản sinh sau khi train
+```
+
+Tên thư mục lấy từ `[output].experiment_name` trong config, nên mỗi thí
+nghiệm có thư mục kết quả riêng và không ghi đè checkpoint của thí nghiệm khác.

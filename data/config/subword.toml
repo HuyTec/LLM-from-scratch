@@ -1,0 +1,8 @@
+[prepare]
+raw_path = "data/raw/input.txt"
+processed_dir = "data/processed/subword"
+train_fraction = 0.8
+tokenizer_level = "subword"
+unknown_token = "<unk>"
+vocab_size = 5000
+log_every = 25

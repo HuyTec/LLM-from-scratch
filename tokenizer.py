@@ -14,40 +14,108 @@ def _bpe_chunks(text: str) -> list[str]:
     return re.findall(r"\w+|\s+|[^\w\s]", text)
 
 
-def _merge_pair(tokens: list[str], pair: tuple[str, str]) -> list[str]:
-    """Gộp các lần xuất hiện không chồng lấn của một cặp, từ trái sang phải."""
-    updated = []
+# def _merge_pair(tokens: list[str], pair: tuple[str, str]) -> list[str]:
+#     """Gộp các lần xuất hiện không chồng lấn của một cặp, từ trái sang phải."""
+#     updated = []
+#     i = 0
+#     while i < len(tokens):
+#         if i + 1 < len(tokens) and (tokens[i], tokens[i + 1]) == pair:
+#             updated.append(pair[0] + pair[1])
+#             i += 2
+#         else:
+#             updated.append(tokens[i])
+#             i += 1
+#     return updated
+
+
+# def bpe_train(text: str, vocab_size: int, unk_token: str = "<unk>") -> tuple[dict[str, int], list[tuple[str, str]]]:
+#     """Học BPE trên ký tự đến khi đạt mục tiêu hoặc hết cặp xuất hiện lặp lại.
+#     Kích thước mục tiêu tính cả đơn vị chưa biết (<unk>) và các ký tự huấn luyện.
+#     Luôn giữ toàn bộ ký tự ban đầu, cả khi số lượng đã vượt mục tiêu.
+#     Nếu hòa tần suất, chọn cặp xuất hiện trước trong các khối huấn luyện.
+#     """
+#     if isinstance(vocab_size, bool) or not isinstance(vocab_size, int) or vocab_size < 1:
+#         raise ValueError("vocab_size phải là số nguyên dương")
+#     vocab = {unk_token: 0}
+#     for char in sorted(set(text)):
+#         if char not in vocab:
+#             vocab[char] = len(vocab)
+#     merges = []
+#     token_seqs = [list(chunk) for chunk in _bpe_chunks(text)]
+#     while len(vocab) < vocab_size:
+#         pair_counts = Counter()
+#         for seq in token_seqs:
+#             pair_counts.update(zip(seq, seq[1:]))
+#         if not pair_counts:
+#             break
+#         best_pair, count = pair_counts.most_common(1)[0]
+#         if count < 2:
+#             break
+
+#         merges.append(best_pair)
+#         merged_token = best_pair[0] + best_pair[1]
+#         if merged_token not in vocab:
+#             vocab[merged_token] = len(vocab)
+#         token_seqs = [_merge_pair(seq, best_pair) for seq in token_seqs]
+
+#         total_tokens = sum(len(seq) for seq in token_seqs)
+#         print(
+#             f"\rVocab: {len(vocab)}/{vocab_size} | Merges: {len(merges)} | "
+#             f"Tokens: {total_tokens} | Gộp: {best_pair[0]!r}+{best_pair[1]!r} ({count})   ",
+#             end="",
+#             flush=True,
+#         )
+#     print()  # Xuống dòng
+#     return vocab, merges
+
+def _merge_pair(tokens: tuple[str, ...], pair: tuple[str, str]) -> tuple[str, ...]:
+    """Gộp các lần xuất hiện không chồng lấn của một cặp trên tuple, từ trái sang phải."""
+    updated: list[str] = []
     i = 0
-    while i < len(tokens):
-        if i + 1 < len(tokens) and (tokens[i], tokens[i + 1]) == pair:
-            updated.append(pair[0] + pair[1])
+    n = len(tokens)
+    left, right = pair
+    merged = left + right
+    while i < n:
+        if i + 1 < n and tokens[i] == left and tokens[i + 1] == right:
+            updated.append(merged)
             i += 2
         else:
             updated.append(tokens[i])
             i += 1
-    return updated
+    return tuple(updated)
 
 
-def bpe_train(text: str, vocab_size: int, unk_token: str = "<unk>") -> tuple[dict[str, int], list[tuple[str, str]]]:
-    """Học BPE trên ký tự đến khi đạt mục tiêu hoặc hết cặp xuất hiện lặp lại.
-    Kích thước mục tiêu tính cả đơn vị chưa biết (<unk>) và các ký tự huấn luyện.
-    Luôn giữ toàn bộ ký tự ban đầu, cả khi số lượng đã vượt mục tiêu.
-    Nếu hòa tần suất, chọn cặp xuất hiện trước trong các khối huấn luyện.
-    """
+def bpe_train(
+    text: str,
+    vocab_size: int,
+    unk_token: str = "<unk>",
+    log_every: int = 25,
+) -> tuple[dict[str, int], list[tuple[str, str]]]:
+    """Học BPE trên ký tự đến khi đạt mục tiêu hoặc hết cặp xuất hiện lặp lại."""
     if isinstance(vocab_size, bool) or not isinstance(vocab_size, int) or vocab_size < 1:
         raise ValueError("vocab_size phải là số nguyên dương")
-    vocab = {unk_token: 0}
+    if isinstance(log_every, bool) or not isinstance(log_every, int) or log_every < 0:
+        raise ValueError("log_every phải là số nguyên không âm")
+
+    vocab: dict[str, int] = {unk_token: 0}
     for char in sorted(set(text)):
         if char not in vocab:
             vocab[char] = len(vocab)
-    merges = []
-    token_seqs = [list(chunk) for chunk in _bpe_chunks(text)]
+
+    merges: list[tuple[str, str]] = []
+    chunk_counts: Counter[tuple[str, ...]] = Counter(
+        tuple(chunk) for chunk in _bpe_chunks(text)
+    )
+
     while len(vocab) < vocab_size:
-        pair_counts = Counter()
-        for seq in token_seqs:
-            pair_counts.update(zip(seq, seq[1:]))
+        pair_counts: Counter[tuple[str, str]] = Counter()
+        for seq, freq in chunk_counts.items():
+            for i in range(len(seq) - 1):
+                pair_counts[(seq[i], seq[i + 1])] += freq
+
         if not pair_counts:
             break
+
         best_pair, count = pair_counts.most_common(1)[0]
         if count < 2:
             break
@@ -56,18 +124,30 @@ def bpe_train(text: str, vocab_size: int, unk_token: str = "<unk>") -> tuple[dic
         merged_token = best_pair[0] + best_pair[1]
         if merged_token not in vocab:
             vocab[merged_token] = len(vocab)
-        token_seqs = [_merge_pair(seq, best_pair) for seq in token_seqs]
 
-        total_tokens = sum(len(seq) for seq in token_seqs)
-        print(
-            f"\rVocab: {len(vocab)}/{vocab_size} | Merges: {len(merges)} | "
-            f"Tokens: {total_tokens} | Gộp: {best_pair[0]!r}+{best_pair[1]!r} ({count})   ",
-            end="",
-            flush=True,
+        next_counts: Counter[tuple[str, ...]] = Counter()
+        for seq, freq in chunk_counts.items():
+            # Hàm merge tự giữ nguyên seq nếu cặp không liền kề.
+            next_counts[_merge_pair(seq, best_pair)] += freq
+        chunk_counts = next_counts
+
+        if log_every > 0 and len(merges) % log_every == 0:
+            total_tokens = sum(len(seq) * freq for seq, freq in chunk_counts.items())
+            info = (
+                f"Vocab: {len(vocab)}/{vocab_size} | Merges: {len(merges)} | "
+                f"Tokens: {total_tokens} | Gộp: {best_pair[0]!r}+{best_pair[1]!r} ({count})"
+            )
+            print(f"\r{info:<95}", end="", flush=True)
+
+    if log_every > 0:
+        total_tokens = sum(len(seq) * freq for seq, freq in chunk_counts.items())
+        final_info = (
+            f"Vocab: {len(vocab)}/{vocab_size} | Merges: {len(merges)} | "
+            f"Tokens: {total_tokens}"
         )
-    print()  # Xuống dòng
-    return vocab, merges
+        print(f"\r{final_info:<95}", flush=True)
 
+    return vocab, merges
 
 def bpe_split(text: str, vocab: dict[str, int], merges: list[tuple[str, str]]) -> list[str]:
     """Áp dụng lần lượt các phép gộp đã học, giữ cách chia khối như lúc học."""
@@ -82,7 +162,15 @@ def bpe_split(text: str, vocab: dict[str, int], merges: list[tuple[str, str]]) -
 class Tokenizer:
     """Quản lý từ vựng, ánh xạ mã định danh và các phép gộp BPE đã học."""
 
-    def __init__(self, text: str, unk_token: str = "<unk>", level: str = "char", *, vocab_size: int = 1000, ) -> None:
+    def __init__(
+        self,
+        text: str,
+        unk_token: str = "<unk>",
+        level: str = "char",
+        *,
+        vocab_size: int = 1000,
+        log_every: int = 25,
+    ) -> None:
         if level not in {"char", "word", "subword", "byte"}:
             raise ValueError(f"Không hỗ trợ cấp độ tách: {level}")
         self.unk_token = unk_token
@@ -90,6 +178,7 @@ class Tokenizer:
         self.itos: dict[int, str | bytes] = {0: self.unk_token}
         self.level = level
         self.target_vocab_size = vocab_size
+        self.log_every = log_every
         self.merges: list[tuple[str, str]] = []
         self.build_vocab(text)
 
@@ -111,7 +200,10 @@ class Tokenizer:
         """Xây từ vựng; học thêm các phép gộp nếu chọn BPE."""
         if self.level == "subword":
             self.stoi, self.merges = bpe_train(
-                text, self.target_vocab_size, self.unk_token
+                text,
+                self.target_vocab_size,
+                self.unk_token,
+                log_every=self.log_every,
             )
             self.itos = {idx: token for token, idx in self.stoi.items()}
             tokens = bpe_split(text, self.stoi, self.merges)
