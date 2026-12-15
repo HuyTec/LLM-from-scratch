@@ -1,0 +1,43 @@
+# Experiment: subword-gpt-05-wider-6blk
+# Dữ liệu và tokenizer dùng chung được chuẩn bị riêng trong data/config/.
+seed = 42
+
+[dataset]
+context_length = 128
+train_stride = 16
+validation_stride = 128
+batch_size = 32
+shuffle_train = true
+shuffle_validation = false
+
+[model]
+embedding_dim = 384
+num_blocks = 6
+num_attention_heads = 6
+num_head_dim = 64
+expansion_coef = 4
+num_hidden_layers = 1
+layer_norm_epsilon = 1e-5
+bias = true
+
+[training]
+device = "cuda"
+optimizer = "AdamW"
+learning_rate = 0.0003
+weight_decay = 0.05
+optimizer_betas = [0.9, 0.95]
+optimizer_epsilon = 1e-8
+max_steps = 4500
+eval_every = 50
+log_every = 10
+
+[generation]
+prompt = "ROMEO"
+max_new_tokens = 500
+temperature = 0.65
+debug = false
+
+[output]
+run_root = "runs"
+experiment_name = "subword-gpt-05-wider-6blk"
+checkpoint_name = "best.pt"

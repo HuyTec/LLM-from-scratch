@@ -40,6 +40,7 @@ def run(config_path: str | Path, processed_dir: str | Path) -> dict:
         "",
         level=tokens_payload["tokenizer_level"],
         unk_token=tokens_payload["unknown_token"],
+        log_every=0,
     )
     tokenizer.load(tokenizer_path)
 
