@@ -80,6 +80,43 @@ class PrepareTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 prepare(raw_path, root / "processed", 0.01)
 
+    def test_prepare_blocks_split_is_deterministic_and_complete(self) -> None:
+        raw_text = "abcdefghij" * 20
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            raw_path = root / "raw.txt"
+            processed_dir = root / "processed"
+            raw_path.write_text(raw_text, encoding="utf-8")
+
+            prepare(
+                raw_path=raw_path,
+                processed_dir=processed_dir,
+                train_fraction=0.75,
+                tokenizer_level="char",
+                split_mode="blocks",
+                block_size=20,
+                split_seed=42,
+                log_every=0,
+            )
+            first_train = (processed_dir / "train.txt").read_text(encoding="utf-8")
+            first_valid = (processed_dir / "validation.txt").read_text(encoding="utf-8")
+            payload = json.loads((processed_dir / "tokens.json").read_text(encoding="utf-8"))
+
+            prepare(
+                raw_path=raw_path,
+                processed_dir=processed_dir,
+                train_fraction=0.75,
+                tokenizer_level="char",
+                split_mode="blocks",
+                block_size=20,
+                split_seed=42,
+                log_every=0,
+            )
+            self.assertEqual(first_train, (processed_dir / "train.txt").read_text(encoding="utf-8"))
+            self.assertEqual(first_valid, (processed_dir / "validation.txt").read_text(encoding="utf-8"))
+            self.assertEqual(len(first_train) + len(first_valid), len(raw_text))
+            self.assertEqual(payload["split_mode"], "blocks")
+
 
 if __name__ == "__main__":
     unittest.main()

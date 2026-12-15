@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from tokenizer import Tokenizer, bpe_split, bpe_train
+from tokenizer import Tokenizer, _bpe_split_legacy, bpe_split, bpe_train
 
 
 class TokenizerTests(unittest.TestCase):
@@ -46,6 +46,15 @@ class TokenizerTests(unittest.TestCase):
         )
         self.assertEqual(tokenizer.chunk_length, 64)
         self.assertEqual(tokenizer.decode(tokenizer.encode("the the, the")), "the the, the")
+
+    def test_rank_split_matches_legacy_on_small_text(self) -> None:
+        """Bản tối ưu giữ kết quả của bản cũ trên một corpus nhỏ."""
+        text = "ROMEO: The king, the king!\nNurse: Come here."
+        vocab, merges = bpe_train(text, 80, log_every=0, chunk_length=16)
+        self.assertEqual(
+            bpe_split(text, vocab, merges, chunk_length=16),
+            _bpe_split_legacy(text, vocab, merges, chunk_length=16),
+        )
 
     def test_stops_without_repeated_pairs(self) -> None: #Kiểm tra dừng lại khi không còn cặp lặp lại
         'Test case: text="", "x", "abc"; merges=[]; thêm text="the the", vocab_size=1 vẫn giữ 5 token nền.'

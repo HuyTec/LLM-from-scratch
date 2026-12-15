@@ -160,7 +160,7 @@ def _bpe_train_linked(
     heap: list[tuple[int, int, int, tuple[str, str], int]] = []
     pair_versions: dict[tuple[str, str], int] = {}
 
-    def add_edge(left: int, right: int) -> None:
+    def add_edge(left: int, right: int, push_heap: bool = True) -> None:
         if left < 0 or right < 0 or not active[left] or not active[right]:
             return
         if following[left] != right or previous[right] != left:
@@ -169,16 +169,17 @@ def _bpe_train_linked(
         pair_counts[pair] += 1
         pair_versions[pair] = pair_versions.get(pair, 0) + 1
         occurrences.setdefault(pair, set()).add(left)
-        heapq.heappush(
-            heap,
-            (
-                -pair_counts[pair],
-                min(occurrences[pair]),
-                pair_versions[pair],
-                pair,
-                left,
-            ),
-        )
+        if push_heap:
+            heapq.heappush(
+                heap,
+                (
+                    -pair_counts[pair],
+                    min(occurrences[pair]),
+                    pair_versions[pair],
+                    pair,
+                    left,
+                ),
+            )
 
     def remove_edge(left: int, right: int) -> None:
         if left < 0 or right < 0 or not active[left] or not active[right]:
@@ -205,7 +206,13 @@ def _bpe_train_linked(
             )
 
     for left, right in enumerate(following):
-        add_edge(left, right)
+        add_edge(left, right, push_heap=False)
+    for pair, count in pair_counts.items():
+        first_left = min(occurrences[pair])
+        heapq.heappush(
+            heap,
+            (-count, first_left, pair_versions[pair], pair, first_left),
+        )
 
     merges: list[tuple[str, str]] = []
     total_tokens = sum(active)
@@ -350,19 +357,47 @@ def bpe_train(
 
     return vocab, merges
 
-def bpe_split(
+def _bpe_split_legacy(
     text: str,
     vocab: dict[str, int],
     merges: list[tuple[str, str]],
     chunk_length: int | None = None,
 ) -> list[str]:
-    """Áp dụng lần lượt các phép gộp đã học, giữ cách chia khối như lúc học."""
+    """CODE CŨ: áp từng merge lên toàn bộ các chunk."""
     token_seqs = [list(chunk) for chunk in _bpe_chunks(text, chunk_length)]
     for left, right in merges:
         if left + right not in vocab:
             raise ValueError(f"Đơn vị sau gộp {left + right!r} không có trong từ vựng")
         token_seqs = [_merge_pair(seq, (left, right)) for seq in token_seqs]
     return [token for seq in token_seqs for token in seq]
+
+
+def bpe_split(
+    text: str,
+    vocab: dict[str, int],
+    merges: list[tuple[str, str]],
+    chunk_length: int | None = None,
+) -> list[str]:
+    """Áp dụng BPE theo rank, tránh quét lại mọi chunk cho từng merge."""
+    for left, right in merges:
+        if left + right not in vocab:
+            raise ValueError(f"Đơn vị sau gộp {left + right!r} không có trong từ vựng")
+    rank = {pair: index for index, pair in enumerate(merges)}
+    output: list[str] = []
+    for chunk in _bpe_chunks(text, chunk_length):
+        sequence = tuple(chunk)
+        while len(sequence) > 1:
+            candidates = [
+                (rank[pair], pair)
+                for pair in zip(sequence, sequence[1:])
+                if pair in rank
+            ]
+            if not candidates:
+                break
+            _, best_pair = min(candidates, key=lambda item: item[0])
+            sequence = _merge_pair(sequence, best_pair)
+        output.extend(sequence)
+    return output
 
 
 class Tokenizer:

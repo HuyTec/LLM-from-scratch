@@ -1,3 +1,35 @@
+Lệnh chạy tất cả thí nghiệm lại
+cd E:\ExtendProject\LLM-from-scratch
+
+$pythonExe = ".\.venv\Scripts\python.exe"
+
+$experimentConfigs = Get-ChildItem `
+  -Path ".\experiments" `
+  -Recurse `
+  -Filter "config.toml" |
+  Sort-Object FullName
+
+foreach ($configPath in $experimentConfigs) {
+    if ($configPath.FullName -match "char") {
+        $processedPath = "data/processed/char"
+    }
+    else {
+        $processedPath = "data/processed/subword"
+    }
+
+    Write-Host "===== Running $($configPath.FullName) ====="
+
+    & $pythonExe run_experiment.py `
+      --config $configPath.FullName `
+      --processed-dir $processedPath
+
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "FAILED: $($configPath.FullName)" -ForegroundColor Red
+        break
+    }
+}
+
+
 Phase 1: Do là dữ liệu văn bản nhỏ, nhưng đặt vocab size quá lớn (5000)
 -------> Hệ quả là mô hình bị overfitting trên validation của hệ subword, char thì ổn định
 
@@ -7,4 +39,11 @@ Phase 2: Giảm bớt vocabsize về 256 - 1000
 
 ? Tại sao ở char ổn định mà subword lại overfit?
 
-Phase 3: Sử dụng 
+Exper9: Sử dụng lại thí nghiệm 02 (có đáy loss lõm nhất) áp dụng regularization của thí nghiệm 7,8
+optimizer = "AdamW"
+weight_decay = 0.05
+optimizer_betas = [0.9, 0.999]
+optimizer_epsilon = 1e-8
+
+Phase 3: Thêm split_mode = "blocks" vào prepare.py. Thêm block_size và split_seed. Tối ưu bpe_split bằng merge-rank.
+thêm exp 10 exp 11, exp 12: ở byte không bị overfitting nhưng ở subword và word vẫn còn overffting

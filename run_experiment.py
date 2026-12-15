@@ -98,6 +98,19 @@ def run(config_path: str | Path, processed_dir: str | Path) -> dict:
     checkpoint_path = run_dir / output_config["checkpoint_name"]
     run_dir.mkdir(parents=True, exist_ok=True)
 
+    if "max_epochs" in training_config:
+        max_epochs = training_config["max_epochs"]
+        if type(max_epochs) is not int or max_epochs <= 0:
+            raise ValueError("max_epochs phải là số nguyên dương")
+        max_steps = len(train_loader) * max_epochs
+        print(
+            f"Training limit: {max_epochs} epochs | "
+            f"{len(train_loader)} batches/epoch | {max_steps} steps",
+            flush=True,
+        )
+    else:
+        max_steps = training_config["max_steps"]
+
     history = train(
         gpt=gpt,
         token_embedding=token_embedding,
@@ -106,7 +119,7 @@ def run(config_path: str | Path, processed_dir: str | Path) -> dict:
         train_loader=train_loader,
         valid_loader=valid_loader,
         device=device,
-        max_steps=training_config["max_steps"],
+        max_steps=max_steps,
         eval_every=training_config["eval_every"],
         log_every=training_config["log_every"],
         checkpoint_path=checkpoint_path,

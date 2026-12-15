@@ -6,3 +6,6 @@ tokenizer_level = "char"
 unknown_token = "<unk>"
 vocab_size = 1000
 log_every = 0
+split_mode = "blocks"
+block_size = 8192
+split_seed = 42

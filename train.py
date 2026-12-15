@@ -121,7 +121,11 @@ def train(
                 train_loss = (total_loss / total_tokens).item()
                 if not math.isfinite(train_loss):
                     raise FloatingPointError("Train loss không hữu hạn")
-                train_history.append({"step": global_step, "train_loss": train_loss})
+                train_history.append({
+                    "step": global_step,
+                    "epoch": epoch,
+                    "train_loss": train_loss,
+                })
                 print(f"Bước {global_step} | train loss: {train_loss:.4f}", flush=True)
                 total_loss.zero_()
                 total_tokens = 0
@@ -132,7 +136,11 @@ def train(
                 )
                 if not math.isfinite(validation_loss):
                     raise FloatingPointError("Validation loss không hữu hạn")
-                validation_history.append({"step": global_step, "validation_loss": validation_loss})
+                validation_history.append({
+                    "step": global_step,
+                    "epoch": epoch,
+                    "validation_loss": validation_loss,
+                })
                 print(f"Bước {global_step} | validation loss: {validation_loss:.4f}", flush=True)
                 if validation_loss < best_validation_loss:
                     best_validation_loss = validation_loss
