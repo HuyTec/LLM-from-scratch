@@ -3,8 +3,8 @@
 seed = 42
 
 [dataset]
-context_length = 64
-train_stride = 8
+context_length = 128
+train_stride = 32
 validation_stride = 64
 batch_size = 32
 shuffle_train = true
@@ -27,17 +27,17 @@ learning_rate = 0.0003
 weight_decay = 0.0
 optimizer_betas = [0.9, 0.999]
 optimizer_epsilon = 1e-8
-max_steps = 2000
+max_steps = 4000
 eval_every = 50
-log_every = 10
+log_every = 50
 
 [generation]
 prompt = "ROMEO"
-max_new_tokens = 100
-temperature = 0.8
+max_new_tokens = 500
+temperature = 0.6
 debug = false
 
 [output]
 run_root = "runs"
-experiment_name = "subword-gpt-01"
+experiment_name = "subword-gpt-03-10Kstep-ctx128-stide32-btch32"
 checkpoint_name = "best.pt"

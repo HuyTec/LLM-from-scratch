@@ -36,6 +36,17 @@ class TokenizerTests(unittest.TestCase):
         self.assertEqual(tokenizer.merges, [])
         self.assertEqual(tokenizer.split_tokens("aa!aa"), ["a", "a", "!", "a", "a"])
 
+    def test_can_merge_across_wider_chunk_boundaries(self) -> None:
+        """Chunk rộng cho phép BPE học cả khoảng trắng và dấu câu liền kề."""
+        tokenizer = Tokenizer(
+            "the the, the",
+            level="subword",
+            vocab_size=30,
+            chunk_length=64,
+        )
+        self.assertEqual(tokenizer.chunk_length, 64)
+        self.assertEqual(tokenizer.decode(tokenizer.encode("the the, the")), "the the, the")
+
     def test_stops_without_repeated_pairs(self) -> None: #Kiểm tra dừng lại khi không còn cặp lặp lại
         'Test case: text="", "x", "abc"; merges=[]; thêm text="the the", vocab_size=1 vẫn giữ 5 token nền.'
         for text in ("", "x", "abc"):
@@ -68,6 +79,7 @@ class TokenizerTests(unittest.TestCase):
                     self.assertEqual(restored.itos, tokenizer.itos)
                     self.assertEqual(restored.merges, tokenizer.merges)
                     self.assertEqual(restored.target_vocab_size, 80)
+                    self.assertEqual(restored.chunk_length, tokenizer.chunk_length)
                     self.assertEqual(restored.encode(text), tokenizer.encode(text))
                     self.assertEqual(restored.decode(restored.encode(text)), text)
 

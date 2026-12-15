@@ -16,6 +16,7 @@ DEFAULT_TOKENIZER_LEVEL = "char"
 DEFAULT_UNKNOWN_TOKEN = "<unk>"
 DEFAULT_VOCAB_SIZE = 5000
 DEFAULT_LOG_EVERY = 25
+DEFAULT_BPE_CHUNK_LENGTH: int | None = None
 
 
 def prepare(
@@ -26,6 +27,7 @@ def prepare(
     unknown_token: str = DEFAULT_UNKNOWN_TOKEN,
     vocab_size: int = DEFAULT_VOCAB_SIZE,
     log_every: int = DEFAULT_LOG_EVERY,
+    bpe_chunk_length: int | None = DEFAULT_BPE_CHUNK_LENGTH,
 ) -> dict[str, Any]:
     """Chia dữ liệu, học tokenizer trên train và ghi đè toàn bộ artifact.
 
@@ -59,6 +61,7 @@ def prepare(
         level=tokenizer_level,
         vocab_size=vocab_size,
         log_every=log_every,
+        chunk_length=bpe_chunk_length,
     )
     train_ids = tokenizer.encode(train_text)
     valid_ids = tokenizer.encode(valid_text)
@@ -78,6 +81,7 @@ def prepare(
         "unknown_token": unknown_token,
         "requested_vocab_size": vocab_size,
         "vocab_size": tokenizer.vocab_size,
+        "bpe_chunk_length": bpe_chunk_length,
         "train_text_length": len(train_text),
         "validation_text_length": len(valid_text),
         "train_ids": train_ids,
@@ -114,6 +118,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--unknown-token", default=DEFAULT_UNKNOWN_TOKEN)
     parser.add_argument("--vocab-size", type=int, default=DEFAULT_VOCAB_SIZE)
     parser.add_argument("--log-every", type=int, default=DEFAULT_LOG_EVERY)
+    parser.add_argument("--bpe-chunk-length", type=int, default=DEFAULT_BPE_CHUNK_LENGTH)
     args = parser.parse_args()
     if args.config is None:
         return args
@@ -129,6 +134,7 @@ def _parse_args() -> argparse.Namespace:
         unknown_token=values.get("unknown_token", DEFAULT_UNKNOWN_TOKEN),
         vocab_size=values.get("vocab_size", DEFAULT_VOCAB_SIZE),
         log_every=values.get("log_every", DEFAULT_LOG_EVERY),
+        bpe_chunk_length=values.get("bpe_chunk_length", DEFAULT_BPE_CHUNK_LENGTH),
     )
 
 

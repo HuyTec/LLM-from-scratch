@@ -4,5 +4,5 @@ processed_dir = "data/processed/word"
 train_fraction = 0.8
 tokenizer_level = "word"
 unknown_token = "<unk>"
-vocab_size = 5000
+vocab_size = 1000
 log_every = 0

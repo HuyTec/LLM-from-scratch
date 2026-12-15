@@ -1,17 +1,51 @@
 """Mã hóa và giải mã văn bản theo ký tự, từ, byte hoặc BPE trên ký tự."""
 from collections import Counter
+import heapq
 import re
 import json
 
 
-def _bpe_chunks(text: str) -> list[str]:
-    """Giữ khoảng trắng và dấu câu; không gộp qua ranh giới các khối.
-    \w+: Một hoặc nhiều ký tự chữ/số/gạch dưới liền nhau (ví dụ: "Large", "Language", "Model", "123").
-    \s+: Một hoặc nhiều ký tự khoảng trắng liên tiếp (dấu cách ' ', tab \t, xuống dòng \n).
-    [^\w\s]: Từng ký tự còn lại không phải chữ/số và cũng không phải khoảng trắng là dấu câu hoặc ký hiệu (ví dụ: ',', '.', '!', '?'), 
-    mỗi ký tự tách riêng thành 1 phần tử.
+# CODE CŨ: mỗi từ, khoảng trắng và dấu câu là một chunk độc lập. BPE không
+# thể học các token băng qua ranh giới như " the" hoặc "word,".
+# def _bpe_chunks(text: str) -> list[str]:
+#     """Tách và giữ nguyên ranh giới từ, khoảng trắng và dấu câu."""
+#     return re.findall(r"\w+|\s+|[^\w\s]", text)
+
+
+def _bpe_chunks(text: str, chunk_length: int | None = None) -> list[str]:
+    """Tách BPE thành vùng có giới hạn chiều dài.
+
+    ``chunk_length=None`` giữ hành vi cũ: không gộp qua từ/khoảng trắng/
+    dấu câu. Khi đặt số dương, các mảnh regex liền nhau được gom thành vùng
+    lớn hơn; BPE được phép học qua ranh giới trong vùng đó.
     """
-    return re.findall(r"\w+|\s+|[^\w\s]", text)
+    if chunk_length is not None and (
+        isinstance(chunk_length, bool)
+        or not isinstance(chunk_length, int)
+        or chunk_length <= 0
+    ):
+        raise ValueError("chunk_length phải là số nguyên dương hoặc None")
+
+    pieces = re.findall(r"\w+|\s+|[^\w\s]", text)
+    if chunk_length is None:
+        return pieces
+
+    chunks: list[str] = []
+    current = ""
+    for piece in pieces:
+        if current and len(current) + len(piece) > chunk_length:
+            chunks.append(current)
+            current = ""
+        if len(piece) > chunk_length:
+            if current:
+                chunks.append(current)
+                current = ""
+            chunks.append(piece)
+        else:
+            current += piece
+    if current:
+        chunks.append(current)
+    return chunks
 
 
 # def _merge_pair(tokens: list[str], pair: tuple[str, str]) -> list[str]:
@@ -85,13 +119,180 @@ def _merge_pair(tokens: tuple[str, ...], pair: tuple[str, str]) -> tuple[str, ..
     return tuple(updated)
 
 
+def _bpe_train_linked(
+    text: str,
+    vocab_size: int,
+    unk_token: str = "<unk>",
+    log_every: int = 25,
+    chunk_length: int | None = None,
+) -> tuple[dict[str, int], list[tuple[str, str]]]:
+    """Học BPE bằng linked-list, pair map và max-heap.
+
+    Mỗi node là một token đang sống. Khi gộp hai node, chỉ các cạnh lân cận
+    được cập nhật; không cần dựng lại toàn bộ chuỗi sau từng merge.
+    """
+    if isinstance(vocab_size, bool) or not isinstance(vocab_size, int) or vocab_size < 1:
+        raise ValueError("vocab_size phải là số nguyên dương")
+    if isinstance(log_every, bool) or not isinstance(log_every, int) or log_every < 0:
+        raise ValueError("log_every phải là số nguyên không âm")
+
+    vocab: dict[str, int] = {unk_token: 0}
+    for char in sorted(set(text)):
+        if char not in vocab:
+            vocab[char] = len(vocab)
+
+    node_tokens: list[str] = []
+    previous: list[int] = []
+    following: list[int] = []
+    active: list[bool] = []
+    for chunk in _bpe_chunks(text, chunk_length):
+        first = len(node_tokens)
+        for token in chunk:
+            node_tokens.append(token)
+            previous.append(len(node_tokens) - 2 if len(node_tokens) > first + 1 else -1)
+            following.append(-1)
+            active.append(True)
+            if len(node_tokens) > first + 1:
+                following[-2] = len(node_tokens) - 1
+
+    pair_counts: Counter[tuple[str, str]] = Counter()
+    occurrences: dict[tuple[str, str], set[int]] = {}
+    heap: list[tuple[int, int, int, tuple[str, str], int]] = []
+    pair_versions: dict[tuple[str, str], int] = {}
+
+    def add_edge(left: int, right: int) -> None:
+        if left < 0 or right < 0 or not active[left] or not active[right]:
+            return
+        if following[left] != right or previous[right] != left:
+            return
+        pair = (node_tokens[left], node_tokens[right])
+        pair_counts[pair] += 1
+        pair_versions[pair] = pair_versions.get(pair, 0) + 1
+        occurrences.setdefault(pair, set()).add(left)
+        heapq.heappush(
+            heap,
+            (
+                -pair_counts[pair],
+                min(occurrences[pair]),
+                pair_versions[pair],
+                pair,
+                left,
+            ),
+        )
+
+    def remove_edge(left: int, right: int) -> None:
+        if left < 0 or right < 0 or not active[left] or not active[right]:
+            return
+        if following[left] != right or previous[right] != left:
+            return
+        pair = (node_tokens[left], node_tokens[right])
+        pair_counts[pair] -= 1
+        pair_versions[pair] = pair_versions.get(pair, 0) + 1
+        occurrences[pair].discard(left)
+        if pair_counts[pair] <= 0:
+            del pair_counts[pair]
+            del occurrences[pair]
+        else:
+            heapq.heappush(
+                heap,
+                (
+                    -pair_counts[pair],
+                    min(occurrences[pair]),
+                    pair_versions[pair],
+                    pair,
+                    min(occurrences[pair]),
+                ),
+            )
+
+    for left, right in enumerate(following):
+        add_edge(left, right)
+
+    merges: list[tuple[str, str]] = []
+    total_tokens = sum(active)
+    while len(vocab) < vocab_size and pair_counts:
+        best_pair: tuple[str, str] | None = None
+        best_count = 0
+        while heap:
+            negative_count, _, version, candidate, left = heapq.heappop(heap)
+            current_count = pair_counts.get(candidate, 0)
+            if negative_count != -current_count:
+                continue
+            if version != pair_versions.get(candidate, 0):
+                continue
+            if left not in occurrences.get(candidate, set()):
+                continue
+            right = following[left]
+            if right < 0 or (node_tokens[left], node_tokens[right]) != candidate:
+                continue
+            best_pair = candidate
+            best_count = current_count
+            break
+        if best_pair is None or best_count < 2:
+            break
+
+        merges.append(best_pair)
+        merged_token = best_pair[0] + best_pair[1]
+        if merged_token not in vocab:
+            vocab[merged_token] = len(vocab)
+
+        # Snapshot giữ thứ tự trái -> phải để tránh merge chồng lấn.
+        candidates = sorted(occurrences.get(best_pair, set()))
+        last_right = -1
+        for left in candidates:
+            if not active[left] or left <= last_right:
+                continue
+            right = following[left]
+            if right < 0 or not active[right]:
+                continue
+            if (node_tokens[left], node_tokens[right]) != best_pair:
+                continue
+
+            before = previous[left]
+            after = following[right]
+            remove_edge(before, left)
+            remove_edge(left, right)
+            remove_edge(right, after)
+
+            node_tokens[left] += node_tokens[right]
+            active[right] = False
+            following[left] = after
+            if after >= 0:
+                previous[after] = left
+            total_tokens -= 1
+            last_right = right
+
+            add_edge(before, left)
+            add_edge(left, after)
+
+        if log_every > 0 and len(merges) % log_every == 0:
+            info = (
+                f"Vocab: {len(vocab)}/{vocab_size} | Merges: {len(merges)} | "
+                f"Tokens: {total_tokens} | Gộp: {best_pair[0]!r}+{best_pair[1]!r} ({best_count})"
+            )
+            print(f"\r{info:<95}", end="", flush=True)
+
+    if log_every > 0:
+        final_info = (
+            f"Vocab: {len(vocab)}/{vocab_size} | Merges: {len(merges)} | "
+            f"Tokens: {total_tokens}"
+        )
+        print(f"\r{final_info:<95}", flush=True)
+    return vocab, merges
+
+
 def bpe_train(
     text: str,
     vocab_size: int,
     unk_token: str = "<unk>",
     log_every: int = 25,
+    chunk_length: int | None = None,
 ) -> tuple[dict[str, int], list[tuple[str, str]]]:
     """Học BPE trên ký tự đến khi đạt mục tiêu hoặc hết cặp xuất hiện lặp lại."""
+    # SỬA ĐỔI: dùng linked-list + hash map + heap để cập nhật cục bộ.
+    return _bpe_train_linked(text, vocab_size, unk_token, log_every, chunk_length)
+
+    # CODE CŨ: Counter quét lại toàn bộ chunk_counts sau mỗi merge.
+    # Giữ bên dưới để đối chiếu logic cũ; không còn được gọi trong pipeline.
     if isinstance(vocab_size, bool) or not isinstance(vocab_size, int) or vocab_size < 1:
         raise ValueError("vocab_size phải là số nguyên dương")
     if isinstance(log_every, bool) or not isinstance(log_every, int) or log_every < 0:
@@ -104,7 +305,7 @@ def bpe_train(
 
     merges: list[tuple[str, str]] = []
     chunk_counts: Counter[tuple[str, ...]] = Counter(
-        tuple(chunk) for chunk in _bpe_chunks(text)
+        tuple(chunk) for chunk in _bpe_chunks(text, chunk_length)
     )
 
     while len(vocab) < vocab_size:
@@ -149,9 +350,14 @@ def bpe_train(
 
     return vocab, merges
 
-def bpe_split(text: str, vocab: dict[str, int], merges: list[tuple[str, str]]) -> list[str]:
+def bpe_split(
+    text: str,
+    vocab: dict[str, int],
+    merges: list[tuple[str, str]],
+    chunk_length: int | None = None,
+) -> list[str]:
     """Áp dụng lần lượt các phép gộp đã học, giữ cách chia khối như lúc học."""
-    token_seqs = [list(chunk) for chunk in _bpe_chunks(text)]
+    token_seqs = [list(chunk) for chunk in _bpe_chunks(text, chunk_length)]
     for left, right in merges:
         if left + right not in vocab:
             raise ValueError(f"Đơn vị sau gộp {left + right!r} không có trong từ vựng")
@@ -170,6 +376,7 @@ class Tokenizer:
         *,
         vocab_size: int = 1000,
         log_every: int = 25,
+        chunk_length: int | None = None,
     ) -> None:
         if level not in {"char", "word", "subword", "byte"}:
             raise ValueError(f"Không hỗ trợ cấp độ tách: {level}")
@@ -179,6 +386,7 @@ class Tokenizer:
         self.level = level
         self.target_vocab_size = vocab_size
         self.log_every = log_every
+        self.chunk_length = chunk_length
         self.merges: list[tuple[str, str]] = []
         self.build_vocab(text)
 
@@ -190,7 +398,7 @@ class Tokenizer:
         elif self.level == "word":                      # Nhánh cho cấp độ từ
             return re.findall(r"\w+|\s+|[^\w\s]", text)
         elif self.level == "subword":                   # Nhánh gộp ký tự bằng BPE
-            return bpe_split(text, self.stoi, self.merges)
+            return bpe_split(text, self.stoi, self.merges, self.chunk_length)
         elif self.level == "byte":                      # Nhánh cho cấp độ byte
             return [bytes([value]) for value in text.encode("utf-8")]
         raise ValueError(f"Không hỗ trợ cấp độ tách: {self.level}")
@@ -204,10 +412,11 @@ class Tokenizer:
                 self.target_vocab_size,
                 self.unk_token,
                 log_every=self.log_every,
+                chunk_length=self.chunk_length,
             )
             self.itos = {idx: token for token, idx in self.stoi.items()}
-            tokens = bpe_split(text, self.stoi, self.merges)
-            print(f"Tổng số token: {len(tokens)} | Số token duy nhất: {len(set(tokens))}")
+            # CODE CŨ: luôn in thống kê, kể cả khi chỉ tạo đối tượng rỗng để load.
+            # print(f"Tổng số token: {len(tokens)} | Số token duy nhất: {len(set(tokens))}")
             return
         if self.level == "byte":
             unique_tokens = [bytes([value]) for value in range(256)]
@@ -265,6 +474,7 @@ class Tokenizer:
                 "level": self.level,
                 "merges": self.merges,
                 "target_vocab_size": self.target_vocab_size,
+                "chunk_length": self.chunk_length,
             }, f, ensure_ascii=False, indent=4)
 
     def load(self, filepath: str) -> None:
@@ -285,3 +495,4 @@ class Tokenizer:
         self.level = data["level"]
         self.merges = [tuple(pair) for pair in data.get("merges", [])]
         self.target_vocab_size = data.get("target_vocab_size", 1000)
+        self.chunk_length = data.get("chunk_length")

@@ -1,0 +1,10 @@
+Phase 1: Do là dữ liệu văn bản nhỏ, nhưng đặt vocab size quá lớn (5000)
+-------> Hệ quả là mô hình bị overfitting trên validation của hệ subword, char thì ổn định
+
+Phase 2: Giảm bớt vocabsize về 256 - 1000
+-------> Hệ quả là mô hình bị overfitting trên validation của hệ subword dù có cải thiện đáy loss từ 6.x xuống 4.x, char thì ổn định
+- ex7-8 dường như ngang nhau, cải thiện loss nhanh hơn so với ex1
+
+? Tại sao ở char ổn định mà subword lại overfit?
+
+Phase 3: Sử dụng 

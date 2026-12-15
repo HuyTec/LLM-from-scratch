@@ -1,10 +1,10 @@
-# Experiment: subword-gpt-01
+# Experiment: char-gpt-07
 # Dữ liệu và tokenizer dùng chung được chuẩn bị riêng trong data/config/.
 seed = 42
 
 [dataset]
 context_length = 128
-train_stride = 32
+train_stride = 8
 validation_stride = 64
 batch_size = 32
 shuffle_train = true
@@ -12,11 +12,11 @@ shuffle_validation = false
 
 [model]
 embedding_dim = 256
-num_blocks = 4
+num_blocks = 8
 num_attention_heads = 4
 num_head_dim = 64
 expansion_coef = 4
-num_hidden_layers = 1
+num_hidden_layers = 2
 layer_norm_epsilon = 1e-5
 bias = true
 
@@ -24,12 +24,12 @@ bias = true
 device = "cuda"
 optimizer = "AdamW"
 learning_rate = 0.0003
-weight_decay = 0.0
+weight_decay = 0.05
 optimizer_betas = [0.9, 0.999]
 optimizer_epsilon = 1e-8
-max_steps = 10000
+max_steps = 2000
 eval_every = 50
-log_every = 50
+log_every = 10
 
 [generation]
 prompt = "ROMEO"
@@ -39,5 +39,5 @@ debug = false
 
 [output]
 run_root = "runs"
-experiment_name = "subword-gpt-03"
+experiment_name = "char-gpt-07-ctx128-stride8-b8h8btch32hidd2-dc5e2-temp06"
 checkpoint_name = "best.pt"

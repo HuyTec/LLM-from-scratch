@@ -1,4 +1,5 @@
 # LLM-from-scratch
+
 Dựng một LLM từ đầu bởi tnHuy
 
 ## Kiến trúc tham chiếu
@@ -45,13 +46,13 @@ flowchart TD
     I --> J[Sinh văn bản]
 ```
 
-| Vị trí | Vai trò |
-| --- | --- |
-| `prepare.py`, `tokenizer.py`, `dataset.py` | Chia dữ liệu, mã hóa ký tự và tạo mẫu next-token. |
-| `model.py`, `train.py` | Định nghĩa GPT và vòng lặp huấn luyện. |
-| `evaluate.py`, `generate.py` | Đo validation loss và sinh văn bản từ checkpoint. |
-| `data/` | Chứa dữ liệu gốc và dữ liệu đã xử lý trên máy. |
-| `experiments/`, `runs/` | Lưu cấu hình và ghi chú trong Git. Checkpoint và log từng lần chạy nằm trong `runs/`. |
+| Vị trí                                         | Vai trò                                                                                          |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| `prepare.py`, `tokenizer.py`, `dataset.py` | Chia dữ liệu, mã hóa ký tự và tạo mẫu next-token.                                        |
+| `model.py`, `train.py`                       | Định nghĩa GPT và vòng lặp huấn luyện.                                                    |
+| `evaluate.py`, `generate.py`                 | Đo validation loss và sinh văn bản từ checkpoint.                                            |
+| `data/`                                        | Chứa dữ liệu gốc và dữ liệu đã xử lý trên máy.                                       |
+| `experiments/`, `runs/`                      | Lưu cấu hình và ghi chú trong Git. Checkpoint và log từng lần chạy nằm trong `runs/`. |
 
 1. Chia corpus thành hai đoạn train và val trước khi tạo cửa sổ. Tạo vocabulary
    từ train và ánh xạ ký tự ngoài vocabulary sang `<unk>`.
@@ -90,8 +91,6 @@ cd E:\ExtendProject\LLM-from-scratch
 Mỗi bộ token chỉ cần tạo một lần. Ví dụ bộ ký tự:
 
 ```powershell
-.\.venv\Scripts\python.exe prepare.py `
-  --config data/config/char.toml
 ```
 
 Artifact được ghi vào `data/processed/char/`:
@@ -141,3 +140,30 @@ runs/char-gpt-01/
 
 Tên thư mục lấy từ `[output].experiment_name` trong config, nên mỗi thí
 nghiệm có thư mục kết quả riêng và không ghi đè checkpoint của thí nghiệm khác.
+
+### Vẽ và so sánh loss
+
+`visualize.py` tự quét tất cả `runs/*/history.json` và tạo riêng hai biểu đồ:
+
+```powershell
+.\.venv\Scripts\python.exe visualize.py `
+  --runs-dir runs `
+  --output-dir runs/plots
+```
+
+Kết quả:
+
+```text
+runs/plots/train_loss.png
+runs/plots/validation_loss.png
+```
+
+Trong Python, có thể dùng riêng từng hàm:
+
+```python
+from visualize import load_histories, plot_train_loss, plot_validation_loss
+
+histories = load_histories("runs")
+plot_train_loss(histories, "runs/plots/train_loss.png")
+plot_validation_loss(histories, "runs/plots/validation_loss.png")
+```
